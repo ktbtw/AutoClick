@@ -43,6 +43,10 @@ public class AutoClickService extends AccessibilityService {
             } else if ("ACTION_PLAY_SESSION".equals(action)) {
                 long sid = intent.getLongExtra("sessionId", -1L);
                 if (sid > 0) playSessionById(sid);
+            } else if ("ACTION_TAP_AT".equals(action)) {
+                int x = intent.getIntExtra("x", -1);
+                int y = intent.getIntExtra("y", -1);
+                if (x >= 0 && y >= 0) performSingleTap(x, y, 50);
             }
         }
         return super.onStartCommand(intent, flags, startId);
@@ -50,11 +54,41 @@ public class AutoClickService extends AccessibilityService {
 
     private void performSingleTap(int x, int y, long durationMs) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
+        // 将记录时的本地坐标转换为屏幕绝对坐标（补偿状态栏高度）
+        int adjustedX = x;
+        int adjustedY = y + getStatusBarHeight();
         Path path = new Path();
-        path.moveTo(x, y);
+        path.moveTo(adjustedX, adjustedY);
         GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, durationMs);
         GestureDescription gesture = new GestureDescription.Builder().addStroke(stroke).build();
-        dispatchGesture(gesture, null, null);
+        dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gestureDescription) {
+                super.onCompleted(gestureDescription);
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gestureDescription) {
+                super.onCancelled(gestureDescription);
+            }
+        }, null);
+        // 通知 OverlayService 渲染点击动画
+        try {
+            android.content.Intent anim = new android.content.Intent("com.xy.autoclick.SHOW_TAP_ANIM");
+            anim.setPackage(getPackageName());
+            anim.putExtra("x", adjustedX);
+            anim.putExtra("y", adjustedY);
+            sendBroadcast(anim);
+        } catch (Throwable ignored) {}
+    }
+
+    private int getStatusBarHeight() {
+        int result = 0;
+        int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        if (resId > 0) {
+            result = getResources().getDimensionPixelSize(resId);
+        }
+        return result;
     }
 
     private void playSequence() {
@@ -65,14 +99,14 @@ public class AutoClickService extends AccessibilityService {
         Handler handler = new Handler(Looper.getMainLooper());
         long acc = 0;
         for (final PointRecord p : list) {
-            acc += p.delayMs;
-            final long delay = acc;
+            final long delay = acc; // 首帧立即执行，其后累加自身延时
             handler.postDelayed(new Runnable() {
                 @Override
                 public void run() {
                     performSingleTap(p.x, p.y, 50);
                 }
             }, delay);
+            acc += p.delayMs;
         }
     }
 
@@ -88,14 +122,14 @@ public class AutoClickService extends AccessibilityService {
         Handler handler = new Handler(Looper.getMainLooper());
         long acc = 0;
         for (final PointRecord p : target.points) {
-            acc += p.delayMs;
-            final long delay = acc;
+            final long delay = acc; // 第一笔立即点击
             handler.postDelayed(new Runnable() {
                 @Override
                 public void run() {
                     performSingleTap(p.x, p.y, 50);
                 }
             }, delay);
+            acc += p.delayMs;
         }
     }
 }

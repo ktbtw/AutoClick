@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="64dp"
+            android:height="64dp"
+            android:viewportWidth="64"
+            android:viewportHeight="64">
+            <group android:name="pulse" android:pivotX="32" android:pivotY="32" android:scaleX="0.4" android:scaleY="0.4">
+                <path
+                    android:name="circle"
+                    android:fillColor="#00000000"
+                    android:strokeColor="#802E7DFF"
+                    android:strokeWidth="3"
+                    android:pathData="M32,2 A30,30 0 1,1 31.99,2"/>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="pulse">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:duration="500" android:valueFrom="0.4" android:valueTo="1" android:interpolator="@android:interpolator/fast_out_slow_in"/>
+                <objectAnimator android:propertyName="scaleY" android:duration="500" android:valueFrom="0.4" android:valueTo="1" android:interpolator="@android:interpolator/fast_out_slow_in"/>
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="circle">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="strokeAlpha" android:duration="500" android:valueFrom="1" android:valueTo="0"/>
+        </aapt:attr>
+    </target>
+</animated-vector>

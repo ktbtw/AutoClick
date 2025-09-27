@@ -8,6 +8,7 @@
     android:description="@string/app_name"
     android:settingsActivity=""
     android:summary="@string/app_name"
+    android:canPerformGestures="true"
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"/>
 
 

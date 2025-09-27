@@ -51,6 +51,7 @@ public class OverlayService extends Service {
     private java.util.Map<Long, WindowManager.LayoutParams> sessionIdToLp = new java.util.HashMap<>();
     private PointRepository repository;
     private FrameLayout touchLayer;
+    private android.content.BroadcastReceiver tapAnimReceiver;
     private java.util.List<PointRecord> tempRecords = new java.util.ArrayList<>();
     private View finishButtonView;
     private View saveEditButtonView;
@@ -104,6 +105,10 @@ public class OverlayService extends Service {
     public void onDestroy() {
         super.onDestroy();
         detachTouchLayer();
+        if (tapAnimReceiver != null) {
+            try { unregisterReceiver(tapAnimReceiver); } catch (Throwable ignored) {}
+            tapAnimReceiver = null;
+        }
     }
 
     private Notification buildNotification() {
@@ -465,6 +470,52 @@ public class OverlayService extends Service {
             android.util.Log.d(TAG, "expandMenu: container children=" + container.getChildCount());
         }
         debugDumpViewTree(overlayMenuView, 0);
+
+        // 注册点击动画广播（如果尚未注册）
+        if (tapAnimReceiver == null) {
+            tapAnimReceiver = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(android.content.Context context, android.content.Intent intent) {
+                    if ("com.xy.autoclick.SHOW_TAP_ANIM".equals(intent.getAction())) {
+                        int x = intent.getIntExtra("x", -1);
+                        int y = intent.getIntExtra("y", -1);
+                        if (x >= 0 && y >= 0) showTapRipple(x, y);
+                    }
+                }
+            };
+            registerReceiver(tapAnimReceiver, new android.content.IntentFilter("com.xy.autoclick.SHOW_TAP_ANIM"), android.content.Context.RECEIVER_NOT_EXPORTED);
+        }
+    }
+
+    // 在屏幕坐标 (x,y) 位置绘制一次涟漪动画
+    private void showTapRipple(int x, int y) {
+        try {
+            final View ripple = new View(this);
+            ripple.setBackgroundResource(R.drawable.anim_tap_ripple);
+            int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    : WindowManager.LayoutParams.TYPE_PHONE;
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    dp(64), dp(64),
+                    type,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+            );
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.x = x - dp(32);
+            lp.y = y - dp(32);
+            windowManager.addView(ripple, lp);
+            android.graphics.drawable.Drawable d = ripple.getBackground();
+            if (d instanceof android.graphics.drawable.Animatable) {
+                ((android.graphics.drawable.Animatable) d).start();
+            }
+            ripple.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    try { windowManager.removeView(ripple); } catch (Throwable ignored) {}
+                }
+            }, 600);
+        } catch (Throwable ignored) {}
     }
 
     // 根据列表中已勾选的会话开关，创建对应的全局回放按钮
