@@ -1,0 +1,29 @@
+<resources>
+    <string name="app_name">AutoClick</string>
+
+    <string name="permission_title">权限状态</string>
+    <string name="permission_subtitle">请授予必要权限以确保自动点击正常运行</string>
+    <string name="permission_accessibility">无障碍权限</string>
+    <string name="permission_overlay">悬浮窗权限</string>
+    <string name="status_granted">已启用</string>
+    <string name="status_not_granted">未开启</string>
+    <string name="open_accessibility_settings">前往开启无障碍</string>
+    <string name="open_overlay_settings">前往开启悬浮窗</string>
+    <string name="recorded_points_title">已记录点位</string>
+    <string name="no_points">暂无点位</string>
+    <string name="fab_record">记录点位</string>
+    <string name="overlay_menu_record">记录点位</string>
+    <string name="overlay_finish">完成</string>
+    <string name="overlay_notification_channel_name">点位记录</string>
+    <string name="overlay_notification_content">AutoClick 正在运行悬浮工具</string>
+    <string name="record_summary">共 %1$d 个点位</string>
+    <string name="overlay_notification_title">AutoClick 悬浮工具</string>
+    <string name="safety_title">安全提示</string>
+    <string name="safety_content">AutoClick 仅在你授权后运行，所有操作仅在本地完成</string>
+    <string name="fab_label">悬浮窗</string>
+    <string name="play_sequence">播放序列</string>
+    <string name="start_action">开始</string>
+    <string name="stop_action">停止</string>
+    <string name="records_list_title">记录列表</string>
+    <string name="no_record_selected">未选中记录</string>
+</resources>

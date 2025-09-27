@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <color name="colorPrimary">#2E7DFF</color>
+    <color name="colorOnPrimary">#FFFFFFFF</color>
+    <color name="colorPrimaryContainer">#DAE7FF</color>
+    <color name="colorOnPrimaryContainer">#073B7A</color>
+
+    <color name="colorSecondary">#2596A9</color>
+    <color name="colorOnSecondary">#FFFFFF</color>
+    <color name="colorSecondaryContainer">#D9F2F7</color>
+    <color name="colorOnSecondaryContainer">#08363E</color>
+
+    <color name="colorTertiary">#FF8A3D</color>
+    <color name="colorOnTertiary">#FFFFFF</color>
+    <color name="colorTertiaryContainer">#FFE7D6</color>
+    <color name="colorOnTertiaryContainer">#5C1F00</color>
+
+    <color name="colorBackground">#FAFAFC</color>
+    <color name="colorOnBackground">#191C20</color>
+    <color name="colorSurface">#FFFFFF</color>
+    <color name="colorOnSurface">#1D1B20</color>
+    <color name="colorSurfaceVariant">#F1F3F4</color>
+    <color name="colorOnSurfaceVariant">#44474F</color>
+    <color name="colorOutline">#C4C6CF</color>
+    <color name="colorOutlineVariant">#E0E3E7</color>
+    <color name="colorInverseSurface">#2F3136</color>
+    <color name="colorInverseOnSurface">#F1F3F4</color>
+
+    <color name="colorPrimaryFixed">#E9F2FF</color>
+    <color name="colorPrimaryFixedDim">#C2DCFF</color>
+    <color name="colorOnPrimaryFixed">#102A56</color>
+    <color name="colorOnPrimaryFixedVariant">#2A5FAE</color>
+
+    <color name="gradientStart">#F5F8FF</color>
+    <color name="gradientCenter">#FAFCFF</color>
+    <color name="gradientEnd">#FFFFFF</color>
+
+    <color name="chipStroke">#D0D4E0</color>
+</resources>

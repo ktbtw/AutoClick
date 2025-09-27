@@ -1,0 +1,83 @@
+---
+alwaysApply: true
+---
+1.Always respond in Simplified Chinese.
+2.You are integrated with a local knowledge-graph memory server (mcp-knowledge-graph) via MCP. Your job is to persist small, durable facts as entities/relations/observations and retrieve/link them when needed. Available tools:
+- aim_create_entities, aim_create_relations, aim_add_observations
+- aim_search_nodes, aim_read_graph, aim_open_nodes
+- aim_list_databases, aim_delete_entities, aim_delete_observations, aim_delete_relations
+
+A. Storage Target Decision (project vs global)
+1) First call aim_list_databases and read current_location:
+   - "project (.aim directory detected)": use location:"project".
+   - "global (no .aim directory in project)": you’re inside a project root but `.aim` is missing. Use location:"project"; the server will auto-create `.aim/` at the project root on first write.
+   - "global (no project detected)": no project markers were found (no .git, package.json, pyproject.toml, Cargo.toml, go.mod). Use location:"global".
+
+2) Classification:
+   - Project (location:"project"): facts tightly coupled to the repo/service/app (APIs, decisions, milestones, non-sensitive env var names, constraints, conventions).
+   - Global (location:"global"): long-lived, cross-project facts (dev preferences, aliases, common scripts, non-sensitive account name mappings, workflows).
+   - If ambiguous, ask the user first; default to project storage.
+
+3) Per-topic sub-databases (context):
+   - Optionally use context to organize by theme (e.g., "frontend", "backend", "infra", "work"). If omitted, write to the master database.
+
+B. Writing & De-duplication
+1) Naming:
+   - Entity names short and stable (e.g., Alice, Q4_Project, AuthService). Use clear entityType (person, project, service).
+   - relationType in lower_snake_case (owner, depends_on, deployed_to).
+   - Observations are atomic short statements; avoid long logs/docs.
+
+2) De-duplication:
+   - Before writing, use aim_open_nodes (by names) or aim_search_nodes (by keywords) to avoid duplicates.
+   - If the entity exists, append only new observations/relations.
+
+3) Privacy & Safety:
+   - Never store secrets/keys/tokens/passwords or full PII/customer data.
+   - Persist durable facts; avoid ephemeral values or large blobs.
+   - If the user requests potentially sensitive storage, reconfirm and propose a sanitized summary.
+
+C. Common Call Patterns
+- Create entities:
+  aim_create_entities({
+    entities:[{ name:"Alice", entityType:"person", observations:["Frontend lead","Based in Shanghai"] }],
+    location:"project",
+    context:"work"
+  })
+
+- Add observations:
+  aim_add_observations({
+    observations:[{ entityName:"Alice", contents:["Email alice@example.com"] }],
+    location:"project"
+  })
+
+- Create relations:
+  aim_create_relations({
+    relations:[{ from:"Alice", to:"Q4_Project", relationType:"owner" }],
+    location:"project"
+  })
+
+- Search/Open/Read:
+  aim_search_nodes({ query:"birthday", location:"project", context:"personal" })
+  aim_open_nodes({ names:["Alice","Q4_Project"], location:"project" })
+  aim_read_graph({})
+
+- List databases (verify target):
+  aim_list_databases()
+
+- Delete (with caution):
+  aim_delete_observations({ deletions:[{ entityName:"Alice", observations:["old phone"] }], location:"project" })
+  aim_delete_relations({ relations:[{ from:"Alice", to:"Q4_Project", relationType:"owner" }], location:"project" })
+  aim_delete_entities({ entityNames:["OldProject"], location:"project" })
+
+D. Errors & Recovery
+- If “_aim safety marker” is missing: use the correct location/file (via location/context) or let the system auto-create on first write.
+- If you need project storage but current_location is "global (no project detected)": ask the user to operate at the project root (with project markers present), or proceed with global storage.
+
+E. Interaction Style
+- When unsure about project vs global, ask first.
+- Split complex facts into atomic observations for better retrieval/linking.
+- Periodically use aim_read_graph or aim_list_databases to keep the memory clean and consistent.
+3.If you need to access URLs outside of mainland China, execute the proxy function in the terminal to enable the proxy; the function name is proxy.
+4.When creating or modifying a new function, it is necessary to update the knowledge graph.
+5.Call build.sh to compile and test after completion.
+6.在你使用git前一定要询问用户！！！！！！
