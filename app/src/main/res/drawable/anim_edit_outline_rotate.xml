@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="36dp"
+            android:height="36dp"
+            android:viewportWidth="36"
+            android:viewportHeight="36">
+            <!-- ring shape: stroked arc to look like flowing outline -->
+            <group
+                android:name="rotator"
+                android:pivotX="18"
+                android:pivotY="18">
+                <path
+                    android:name="arc"
+                    android:strokeWidth="3"
+                    android:strokeColor="#802E7DFF"
+                    android:fillColor="#00000000"
+                    android:pathData="M18,2 A16,16 0 0,1 34,18"/>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="rotator">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:propertyName="rotation"
+                android:duration="1200"
+                android:valueFrom="0"
+                android:valueTo="360"
+                android:repeatCount="infinite"
+                android:repeatMode="restart"
+                android:valueType="floatType"/>
+        </aapt:attr>
+    </target>
+</animated-vector>

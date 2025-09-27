@@ -18,6 +18,7 @@ import android.widget.LinearLayout;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.view.MotionEvent;
+import android.view.ViewParent;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Canvas;
@@ -57,6 +58,7 @@ public class OverlayService extends Service {
     private boolean isEditMode = false;
     private long editSessionId = -1L;
     private int draggingIndex = -1;
+    private android.widget.ImageView editModeOutlineView;
 
     @Override
     public void onCreate() {
@@ -314,6 +316,33 @@ public class OverlayService extends Service {
             collapseMenu();
             return;
         }
+        // 包裹编辑按钮以实现流动外边框（旋转扫光环）
+        if (btnEditMode != null) {
+            ViewParent p = btnEditMode.getParent();
+            if (p instanceof ViewGroup) {
+                ViewGroup parent = (ViewGroup) p;
+                int idx = parent.indexOfChild(btnEditMode);
+                parent.removeView(btnEditMode);
+                android.widget.FrameLayout wrap = new android.widget.FrameLayout(this);
+                int ringSize = dp(36);
+                ViewGroup.LayoutParams wlp = new ViewGroup.LayoutParams(ringSize, ringSize);
+                wrap.setLayoutParams(wlp);
+                // 旋转环
+                android.widget.ImageView ring = new android.widget.ImageView(this);
+                ring.setImageResource(R.drawable.anim_edit_outline_rotate);
+                android.widget.FrameLayout.LayoutParams rlp = new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                rlp.gravity = Gravity.CENTER;
+                wrap.addView(ring, rlp);
+                // 原编辑按钮置于上层居中
+                android.widget.FrameLayout.LayoutParams blp = new android.widget.FrameLayout.LayoutParams(dp(32), dp(32));
+                blp.gravity = Gravity.CENTER;
+                wrap.addView(btnEditMode, blp);
+                // 初始隐藏外边框
+                ring.setVisibility(View.GONE);
+                editModeOutlineView = ring;
+                parent.addView(wrap, idx);
+            }
+        }
         if (btnRecordHeader != null) btnRecordHeader.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -323,6 +352,9 @@ public class OverlayService extends Service {
         if (btnEditMode != null) btnEditMode.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                // 先根据列表中已开启的开关，确保对应的回放按钮已创建
+                showButtonsForCheckedSessionsInMenu();
+                // 再切换编辑模式，使按钮可拖拽或退出拖拽
                 toggleGlobalButtonsEditMode();
             }
         });
@@ -405,13 +437,17 @@ public class OverlayService extends Service {
             for (RecordingSession s : sessions) {
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 android.widget.TextView tv = new android.widget.TextView(this);
                 String title = (s.title == null || s.title.trim().isEmpty()) ? ("记录 " + (s.points == null ? 0 : s.points.size()) + " 个点位") : s.title.trim();
                 tv.setText(title);
                 tv.setPadding(dp(4), dp(6), dp(8), dp(6));
+                LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                tv.setLayoutParams(tvLp);
                 android.widget.Switch sw = new android.widget.Switch(this);
                 sw.setChecked(sessionIdToGlobalButton.containsKey(s.id));
+                // 绑定会话到开关，便于稍后批量创建回放按钮
+                sw.setTag(s);
                 sw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
                     @Override
                     public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
@@ -429,6 +465,30 @@ public class OverlayService extends Service {
             android.util.Log.d(TAG, "expandMenu: container children=" + container.getChildCount());
         }
         debugDumpViewTree(overlayMenuView, 0);
+    }
+
+    // 根据列表中已勾选的会话开关，创建对应的全局回放按钮
+    private void showButtonsForCheckedSessionsInMenu() {
+        if (overlayMenuView == null) return;
+        LinearLayout container = overlayMenuView.findViewById(R.id.container_session_list);
+        if (container == null) return;
+        for (int i = 0; i < container.getChildCount(); i++) {
+            View child = container.getChildAt(i);
+            if (child instanceof ViewGroup) {
+                ViewGroup row = (ViewGroup) child;
+                for (int j = 0; j < row.getChildCount(); j++) {
+                    View inner = row.getChildAt(j);
+                    if (inner instanceof android.widget.Switch) {
+                        android.widget.Switch sw = (android.widget.Switch) inner;
+                        Object tag = sw.getTag();
+                        if (sw.isChecked() && tag instanceof RecordingSession) {
+                            RecordingSession s = (RecordingSession) tag;
+                            showGlobalButtonForSession(s);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private void debugDumpViewTree(View v, int depth) {
@@ -554,6 +614,25 @@ public class OverlayService extends Service {
             } else {
                 btn.setOnTouchListener(null);
             }
+        }
+        // 同步编辑按钮外边框动画可见性
+        updateEditOutline();
+    }
+
+    private void updateEditOutline() {
+        if (editModeOutlineView == null) return;
+        if (isGlobalButtonsEditMode) {
+            editModeOutlineView.setVisibility(View.VISIBLE);
+            android.graphics.drawable.Drawable d = editModeOutlineView.getDrawable();
+            if (d instanceof android.graphics.drawable.Animatable) {
+                ((android.graphics.drawable.Animatable) d).start();
+            }
+        } else {
+            android.graphics.drawable.Drawable d = editModeOutlineView.getDrawable();
+            if (d instanceof android.graphics.drawable.Animatable) {
+                ((android.graphics.drawable.Animatable) d).stop();
+            }
+            editModeOutlineView.setVisibility(View.GONE);
         }
     }
 

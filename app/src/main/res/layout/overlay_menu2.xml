@@ -27,22 +27,22 @@
             android:textColor="@color/colorOnSurface"
             android:textStyle="bold"/>
 
-        <ImageButton
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btn_record_header"
             android:layout_width="32dp"
             android:layout_height="32dp"
             android:background="@android:color/transparent"
             android:src="@drawable/ic_add_point"/>
 
-        <ImageButton
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btn_edit_mode"
             android:layout_width="32dp"
             android:layout_height="32dp"
             android:background="@android:color/transparent"
-            android:src="@drawable/ic_edit_24"
-            app:tint="@color/colorPrimary"/>
+            android:src="@drawable/ic_menu_edit"
+            />
 
-        <ImageButton
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/btn_minimize"
             android:layout_width="32dp"
             android:layout_height="32dp"
@@ -52,12 +52,12 @@
     </LinearLayout>
 
     <ScrollView
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp">
         <LinearLayout
             android:id="@+id/container_session_list"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"/>
     </ScrollView>

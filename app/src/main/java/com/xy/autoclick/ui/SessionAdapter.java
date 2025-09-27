@@ -56,11 +56,14 @@ public class SessionAdapter extends RecyclerView.Adapter<SessionAdapter.VH> {
     @Override
     public void onBindViewHolder(@NonNull VH holder, int position) {
         RecordingSession s = items.get(position);
-        holder.tvTitle.setText("记录 " + s.points.size() + " 个点位");
+        String title = (s.title == null || s.title.trim().isEmpty())
+                ? ("记录 " + s.points.size() + " 个点位")
+                : s.title.trim();
+        holder.tvTitle.setText(title);
         holder.tvTime.setText("时间 " + sdf.format(new Date(s.createdAt)));
         boolean isSelected = position == selected;
         holder.itemView.setSelected(isSelected);
-        holder.itemView.setAlpha(isSelected ? 1f : 0.8f);
+        holder.itemView.setAlpha(isSelected ? 1f : 0.9f);
         holder.itemView.setBackgroundResource(isSelected ? R.drawable.list_selector_background_selected : 0);
         holder.itemView.setOnClickListener(new View.OnClickListener() {
             @Override
