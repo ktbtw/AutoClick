@@ -14,6 +14,8 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Toast;
 import android.widget.TextView;
+import android.widget.LinearLayout;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.view.MotionEvent;
 import android.graphics.Color;
@@ -27,15 +29,25 @@ import androidx.core.app.NotificationCompat;
 import com.xy.autoclick.R;
 import com.xy.autoclick.data.PointRepository;
 import com.xy.autoclick.model.PointRecord;
+import com.xy.autoclick.model.RecordingSession;
 
 public class OverlayService extends Service {
 
     private static final String CHANNEL_ID = "overlay_channel";
+    private static final String TAG = "OverlayMenu";
 
     private WindowManager windowManager;
+    private android.content.SharedPreferences overlayPrefs;
     private View overlayView;
     private View overlayIconView;
     private View overlayMenuView;
+    private int lastIconX = 24;
+    private int lastIconY = 200;
+    private int lastMenuX = Integer.MIN_VALUE;
+    private int lastMenuY = Integer.MIN_VALUE;
+    private boolean isGlobalButtonsEditMode = false;
+    private java.util.Map<Long, View> sessionIdToGlobalButton = new java.util.HashMap<>();
+    private java.util.Map<Long, WindowManager.LayoutParams> sessionIdToLp = new java.util.HashMap<>();
     private PointRepository repository;
     private FrameLayout touchLayer;
     private java.util.List<PointRecord> tempRecords = new java.util.ArrayList<>();
@@ -52,6 +64,7 @@ public class OverlayService extends Service {
         startForeground(1, buildNotification());
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         repository = new PointRepository(this);
+        overlayPrefs = getSharedPreferences("overlay_prefs", MODE_PRIVATE);
     }
 
     @Nullable
@@ -214,37 +227,50 @@ public class OverlayService extends Service {
         if (overlayIconView != null) return;
         overlayIconView = LayoutInflater.from(this).inflate(R.layout.overlay_icon, null, false);
         View btn = overlayIconView.findViewById(R.id.btn_floater);
-        btn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                expandMenu();
-            }
-        });
-        overlayIconView.setOnTouchListener(new View.OnTouchListener() {
-            private int lastX;
-            private int lastY;
-            private int initialX;
-            private int initialY;
+        // 直接拖动：按下即进入拖动；抬起若未移动则视为点击展开
+        btn.setOnTouchListener(new View.OnTouchListener() {
+            int downRawX, downRawY, startX, startY;
+            long downTime;
+            boolean dragging;
+            final int touchSlop = 10;
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 WindowManager.LayoutParams lp = (WindowManager.LayoutParams) overlayIconView.getLayoutParams();
                 switch (event.getAction()) {
                     case MotionEvent.ACTION_DOWN:
-                        lastX = (int) event.getRawX();
-                        lastY = (int) event.getRawY();
-                        initialX = lp.x;
-                        initialY = lp.y;
-                        return false; // 允许点击事件继续处理
-                    case MotionEvent.ACTION_MOVE:
-                        int dx = (int) event.getRawX() - lastX;
-                        int dy = (int) event.getRawY() - lastY;
-                        lp.x = initialX + dx;
-                        lp.y = initialY + dy;
-                        windowManager.updateViewLayout(overlayIconView, lp);
+                        downRawX = (int) event.getRawX();
+                        downRawY = (int) event.getRawY();
+                        startX = lp.x;
+                        startY = lp.y;
+                        downTime = SystemClock.uptimeMillis();
+                        dragging = false;
                         return true;
-                    default:
-                        return false;
+                    case MotionEvent.ACTION_MOVE: {
+                        int dx = (int) event.getRawX() - downRawX;
+                        int dy = (int) event.getRawY() - downRawY;
+                        if (!dragging && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) dragging = true;
+                        if (dragging) {
+                            lp.x = startX + dx;
+                            lp.y = startY + dy;
+                            windowManager.updateViewLayout(overlayIconView, lp);
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL: {
+                        int totalDx = (int) event.getRawX() - downRawX;
+                        int totalDy = (int) event.getRawY() - downRawY;
+                        long dt = SystemClock.uptimeMillis() - downTime;
+                        // 记录最终位置
+                        lastIconX = lp.x;
+                        lastIconY = lp.y;
+                        if (!dragging && Math.abs(totalDx) < touchSlop && Math.abs(totalDy) < touchSlop && dt < 250) {
+                            expandMenu();
+                        }
+                        return true;
+                    }
                 }
+                return false;
             }
         });
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -258,8 +284,8 @@ public class OverlayService extends Service {
                 PixelFormat.TRANSLUCENT
         );
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.x = 24;
-        lp.y = 200;
+        lp.x = lastIconX;
+        lp.y = lastIconY;
         windowManager.addView(overlayIconView, lp);
     }
 
@@ -272,20 +298,38 @@ public class OverlayService extends Service {
 
     private void expandMenu() {
         if (overlayMenuView != null) return;
+        // 记录图标当前位置作为锚点
+        if (overlayIconView != null) {
+            WindowManager.LayoutParams iconLp = (WindowManager.LayoutParams) overlayIconView.getLayoutParams();
+            lastIconX = iconLp.x; lastIconY = iconLp.y;
+        }
         removeFloatingIcon();
-        overlayMenuView = LayoutInflater.from(this).inflate(R.layout.overlay_menu, null, false);
-        View btnRecord = overlayMenuView.findViewById(R.id.btn_record);
-        View btnFinish = overlayMenuView.findViewById(R.id.btn_finish);
-        btnRecord.setOnClickListener(new View.OnClickListener() {
+        overlayMenuView = LayoutInflater.from(this).inflate(R.layout.overlay_menu2, null, false);
+        android.util.Log.d(TAG, "expandMenu: inflated overlay_menu2");
+        View btnRecordHeader = overlayMenuView.findViewById(R.id.btn_record_header);
+        View btnEditMode = overlayMenuView.findViewById(R.id.btn_edit_mode);
+        View btnMin = overlayMenuView.findViewById(R.id.btn_minimize);
+        if (overlayMenuView.findViewById(R.id.menu_header) == null || btnRecordHeader == null || btnMin == null) {
+            android.util.Log.e(TAG, "expandMenu: required views missing, fallback");
+            collapseMenu();
+            return;
+        }
+        if (btnRecordHeader != null) btnRecordHeader.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 handleStartRecord();
             }
         });
-        btnFinish.setOnClickListener(new View.OnClickListener() {
+        if (btnEditMode != null) btnEditMode.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                handleStopRecord();
+                toggleGlobalButtonsEditMode();
+            }
+        });
+        btnMin.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                collapseMenu();
             }
         });
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -298,20 +342,262 @@ public class OverlayService extends Service {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
         );
-        lp.gravity = Gravity.TOP | Gravity.END;
-        lp.x = 24;
-        lp.y = 180;
+        // 以图标当前位置为基点展开（完全对齐图标左上角）
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.x = lastIconX;
+        lp.y = lastIconY;
+        lastMenuX = lp.x;
+        lastMenuY = lp.y;
         windowManager.addView(overlayMenuView, lp);
+        android.util.Log.d(TAG, "expandMenu: addView x=" + lp.x + " y=" + lp.y);
+        overlayMenuView.post(new Runnable() {
+            @Override
+            public void run() {
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                int w = overlayMenuView.getWidth();
+                int h = overlayMenuView.getHeight();
+                WindowManager.LayoutParams mlp = (WindowManager.LayoutParams) overlayMenuView.getLayoutParams();
+                int newX = Math.max(0, Math.min(dm.widthPixels - w, mlp.x));
+                int newY = Math.max(0, Math.min(dm.heightPixels - h, mlp.y));
+                if (newX != mlp.x || newY != mlp.y) {
+                    mlp.x = newX; mlp.y = newY;
+                    windowManager.updateViewLayout(overlayMenuView, mlp);
+                }
+                lastMenuX = mlp.x; lastMenuY = mlp.y;
+            }
+        });
+
+        // 菜单拖动：标题栏拖动
+        final View header = overlayMenuView.findViewById(R.id.menu_header);
+        if (header != null) {
+            header.setOnTouchListener(new View.OnTouchListener() {
+                int downRawX, downRawY, startX, startY;
+                @Override
+                public boolean onTouch(View v, MotionEvent event) {
+                    WindowManager.LayoutParams mlp = (WindowManager.LayoutParams) overlayMenuView.getLayoutParams();
+                    switch (event.getAction()) {
+                        case MotionEvent.ACTION_DOWN:
+                            downRawX = (int) event.getRawX();
+                            downRawY = (int) event.getRawY();
+                            startX = mlp.x; startY = mlp.y;
+                            return true;
+                        case MotionEvent.ACTION_MOVE:
+                            int dx = (int) event.getRawX() - downRawX;
+                            int dy = (int) event.getRawY() - downRawY;
+                            mlp.x = startX + dx;
+                            mlp.y = startY + dy;
+                            windowManager.updateViewLayout(overlayMenuView, mlp);
+                            lastMenuX = mlp.x; lastMenuY = mlp.y;
+                            return true;
+                    }
+                    return false;
+                }
+            });
+        }
+
+        // 填充记录列表 + 开关
+        LinearLayout container = overlayMenuView.findViewById(R.id.container_session_list);
+        if (container != null) {
+            container.removeAllViews();
+            java.util.List<RecordingSession> sessions = repository.loadSessions();
+            android.util.Log.d(TAG, "expandMenu: sessions size=" + (sessions == null ? -1 : sessions.size()));
+            LayoutInflater inflater = LayoutInflater.from(this);
+            for (RecordingSession s : sessions) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                android.widget.TextView tv = new android.widget.TextView(this);
+                String title = (s.title == null || s.title.trim().isEmpty()) ? ("记录 " + (s.points == null ? 0 : s.points.size()) + " 个点位") : s.title.trim();
+                tv.setText(title);
+                tv.setPadding(dp(4), dp(6), dp(8), dp(6));
+                android.widget.Switch sw = new android.widget.Switch(this);
+                sw.setChecked(sessionIdToGlobalButton.containsKey(s.id));
+                sw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                        if (isChecked) {
+                            showGlobalButtonForSession(s);
+                        } else {
+                            removeGlobalButtonForSession(s.id);
+                        }
+                    }
+                });
+                row.addView(tv);
+                row.addView(sw);
+                container.addView(row);
+            }
+            android.util.Log.d(TAG, "expandMenu: container children=" + container.getChildCount());
+        }
+        debugDumpViewTree(overlayMenuView, 0);
+    }
+
+    private void debugDumpViewTree(View v, int depth) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < depth; i++) sb.append(' ');
+            sb.append(v.getClass().getSimpleName())
+              .append(" w=").append(v.getWidth())
+              .append(" h=").append(v.getHeight());
+            android.util.Log.d(TAG, sb.toString());
+            if (v instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) v;
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    debugDumpViewTree(vg.getChildAt(i), depth + 2);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void showGlobalButtonForSession(RecordingSession session) {
+        if (sessionIdToGlobalButton.containsKey(session.id)) return;
+        android.widget.TextView btn = new android.widget.TextView(this);
+        btn.setText(session.title == null ? ("记录" + session.id) : session.title);
+        btn.setTextColor(android.graphics.Color.parseColor("#102A56"));
+        btn.setPadding(dp(12), dp(8), dp(12), dp(8));
+        btn.setBackgroundResource(R.drawable.bg_global_button_outline);
+        btn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                playSession(session);
+            }
+        });
+        if (isGlobalButtonsEditMode) {
+            btn.setOnTouchListener(new View.OnTouchListener() {
+                int downRawX, downRawY, startX, startY;
+                @Override
+                public boolean onTouch(View v, MotionEvent event) {
+                    WindowManager.LayoutParams lp = sessionIdToLp.get(session.id);
+                    switch (event.getAction()) {
+                        case MotionEvent.ACTION_DOWN:
+                            downRawX = (int) event.getRawX();
+                            downRawY = (int) event.getRawY();
+                            startX = lp.x; startY = lp.y;
+                            return true;
+                        case MotionEvent.ACTION_MOVE:
+                            int dx = (int) event.getRawX() - downRawX;
+                            int dy = (int) event.getRawY() - downRawY;
+                            lp.x = startX + dx; lp.y = startY + dy;
+                            windowManager.updateViewLayout(btn, lp);
+                            return true;
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            saveGlobalButtonPosition(session.id, lp.x, lp.y);
+                            return true;
+                    }
+                    return false;
+                }
+            });
+        } else {
+            btn.setOnTouchListener(null);
+        }
+        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+        );
+        lp.gravity = Gravity.TOP | Gravity.START;
+        int[] pos = loadGlobalButtonPosition(session.id);
+        if (pos[0] != Integer.MIN_VALUE && pos[1] != Integer.MIN_VALUE) {
+            lp.x = pos[0]; lp.y = pos[1];
+        } else {
+            lp.x = lastIconX + dp(80);
+            lp.y = lastIconY + dp(80);
+        }
+        windowManager.addView(btn, lp);
+        sessionIdToGlobalButton.put(session.id, btn);
+        sessionIdToLp.put(session.id, lp);
+    }
+
+    private void removeGlobalButtonForSession(long sessionId) {
+        View v = sessionIdToGlobalButton.remove(sessionId);
+        WindowManager.LayoutParams lp = sessionIdToLp.remove(sessionId);
+        if (v != null && windowManager != null) {
+            windowManager.removeView(v);
+        }
+    }
+
+    private void toggleGlobalButtonsEditMode() {
+        isGlobalButtonsEditMode = !isGlobalButtonsEditMode;
+        for (java.util.Map.Entry<Long, View> e : sessionIdToGlobalButton.entrySet()) {
+            View btn = e.getValue();
+            if (isGlobalButtonsEditMode) {
+                btn.setOnTouchListener(new View.OnTouchListener() {
+                    int downRawX, downRawY, startX, startY;
+                    @Override
+                    public boolean onTouch(View v, MotionEvent event) {
+                        WindowManager.LayoutParams lp = sessionIdToLp.get(e.getKey());
+                        switch (event.getAction()) {
+                            case MotionEvent.ACTION_DOWN:
+                                downRawX = (int) event.getRawX();
+                                downRawY = (int) event.getRawY();
+                                startX = lp.x; startY = lp.y;
+                                return true;
+                            case MotionEvent.ACTION_MOVE:
+                                int dx = (int) event.getRawX() - downRawX;
+                                int dy = (int) event.getRawY() - downRawY;
+                                lp.x = startX + dx; lp.y = startY + dy;
+                                windowManager.updateViewLayout(v, lp);
+                                return true;
+                            case MotionEvent.ACTION_UP:
+                            case MotionEvent.ACTION_CANCEL:
+                                saveGlobalButtonPosition(e.getKey(), lp.x, lp.y);
+                                return true;
+                        }
+                        return false;
+                    }
+                });
+            } else {
+                btn.setOnTouchListener(null);
+            }
+        }
+    }
+
+    private void saveGlobalButtonPosition(long id, int x, int y) {
+        overlayPrefs.edit().putInt("gb_x_" + id, x).putInt("gb_y_" + id, y).apply();
+    }
+
+    private int[] loadGlobalButtonPosition(long id) {
+        int x = overlayPrefs.getInt("gb_x_" + id, Integer.MIN_VALUE);
+        int y = overlayPrefs.getInt("gb_y_" + id, Integer.MIN_VALUE);
+        return new int[]{x, y};
+    }
+
+    private void playSession(RecordingSession s) {
+        if (s == null || s.points == null || s.points.isEmpty()) return;
+        android.content.Intent i = new android.content.Intent(OverlayService.this, AutoClickService.class);
+        i.setAction("ACTION_PLAY_SESSION");
+        i.putExtra("sessionId", s.id);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            androidx.core.content.ContextCompat.startForegroundService(OverlayService.this, i);
+        } else {
+            startService(i);
+        }
     }
 
     private void collapseMenu() {
         if (overlayMenuView != null && windowManager != null) {
+            // 先记录菜单当前位置，并据此计算图标位置，实现绑定
+            WindowManager.LayoutParams mlp = (WindowManager.LayoutParams) overlayMenuView.getLayoutParams();
+            lastMenuX = mlp.x; lastMenuY = mlp.y;
+            // 图标位置直接同步为菜单位置，实现严格绑定
+            lastIconX = lastMenuX;
+            lastIconY = lastMenuY;
             windowManager.removeView(overlayMenuView);
             overlayMenuView = null;
         }
         if (overlayIconView == null) {
             showFloatingIcon();
         }
+    }
+
+    private int dp(int dp) {
+        float density = getResources().getDisplayMetrics().density;
+        return (int) (dp * density + 0.5f);
     }
 
     private void attachFinishButton() {

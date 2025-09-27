@@ -26,4 +26,5 @@
     <string name="stop_action">停止</string>
     <string name="records_list_title">记录列表</string>
     <string name="no_record_selected">未选中记录</string>
+    <string name="menu_title">工具菜单</string>
 </resources>

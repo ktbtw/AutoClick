@@ -40,6 +40,9 @@ public class AutoClickService extends AccessibilityService {
                 performSingleTap(540, 1200, 50);
             } else if ("ACTION_PLAY_SEQUENCE".equals(action)) {
                 playSequence();
+            } else if ("ACTION_PLAY_SESSION".equals(action)) {
+                long sid = intent.getLongExtra("sessionId", -1L);
+                if (sid > 0) playSessionById(sid);
             }
         }
         return super.onStartCommand(intent, flags, startId);
@@ -62,6 +65,29 @@ public class AutoClickService extends AccessibilityService {
         Handler handler = new Handler(Looper.getMainLooper());
         long acc = 0;
         for (final PointRecord p : list) {
+            acc += p.delayMs;
+            final long delay = acc;
+            handler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    performSingleTap(p.x, p.y, 50);
+                }
+            }, delay);
+        }
+    }
+
+    private void playSessionById(long sessionId) {
+        PointRepository repo = new PointRepository(this);
+        java.util.List<com.xy.autoclick.model.RecordingSession> sessions = repo.loadSessions();
+        com.xy.autoclick.model.RecordingSession target = null;
+        for (com.xy.autoclick.model.RecordingSession s : sessions) {
+            if (s.id == sessionId) { target = s; break; }
+        }
+        if (target == null || target.points == null || target.points.isEmpty()) return;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
+        Handler handler = new Handler(Looper.getMainLooper());
+        long acc = 0;
+        for (final PointRecord p : target.points) {
             acc += p.delayMs;
             final long delay = acc;
             handler.postDelayed(new Runnable() {
