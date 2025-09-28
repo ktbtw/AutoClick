@@ -97,11 +97,15 @@ public class AutoClickService extends AccessibilityService {
         android.util.Log.d(TAG, "performSingleTap immediate x=" + x + ", y=" + y + ", adjusted=(" + adjustedX + "," + adjustedY + ") dur=" + durationMs);
         // 先广播动画，降低感知延迟
         try {
-            android.content.Intent anim = new android.content.Intent("com.xy.autoclick.SHOW_TAP_ANIM");
-            anim.setPackage(getPackageName());
-            anim.putExtra("x", adjustedX);
-            anim.putExtra("y", adjustedY);
-            sendBroadcast(anim);
+            android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
+            boolean tapAnim = p.getBoolean("tap_anim_enabled", true);
+            if (tapAnim) {
+                android.content.Intent anim = new android.content.Intent("com.xy.autoclick.SHOW_TAP_ANIM");
+                anim.setPackage(getPackageName());
+                anim.putExtra("x", adjustedX);
+                anim.putExtra("y", adjustedY);
+                sendBroadcast(anim);
+            }
         } catch (Throwable ignored) {}
 
         Path path = new Path();
@@ -134,11 +138,15 @@ public class AutoClickService extends AccessibilityService {
         int adjustedY = y + getStatusBarHeight();
         android.util.Log.d(TAG, "performSingleTap queued x=" + x + ", y=" + y + ", adjusted=(" + adjustedX + "," + adjustedY + ") dur=" + durationMs + ", idx=" + playingIndex);
         try {
-            android.content.Intent anim = new android.content.Intent("com.xy.autoclick.SHOW_TAP_ANIM");
-            anim.setPackage(getPackageName());
-            anim.putExtra("x", adjustedX);
-            anim.putExtra("y", adjustedY);
-            sendBroadcast(anim);
+            android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
+            boolean tapAnim = p.getBoolean("tap_anim_enabled", true);
+            if (tapAnim) {
+                android.content.Intent anim = new android.content.Intent("com.xy.autoclick.SHOW_TAP_ANIM");
+                anim.setPackage(getPackageName());
+                anim.putExtra("x", adjustedX);
+                anim.putExtra("y", adjustedY);
+                sendBroadcast(anim);
+            }
         } catch (Throwable ignored) {}
 
         Path path = new Path();
@@ -190,7 +198,21 @@ public class AutoClickService extends AccessibilityService {
         }
         if (target == null || target.points == null || target.points.isEmpty()) return;
         android.util.Log.d(TAG, "playSessionById id=" + sessionId + ", points=" + target.points.size());
-        startPlayback(target.points);
+        // 若设置为仅桌面执行且当前不在桌面，先回到桌面再执行
+        if (target.homeOnly && !isOnHomeScreen()) {
+            android.util.Log.d(TAG, "homeOnly session, not on home -> perform HOME then delay");
+            try { performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME); } catch (Throwable ignored) {}
+            if (playHandler == null) playHandler = new Handler(Looper.getMainLooper());
+            final java.util.List<com.xy.autoclick.model.PointRecord> pointsToPlay = new java.util.ArrayList<>(target.points);
+            playHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    startPlayback(pointsToPlay);
+                }
+            }, 700);
+        } else {
+            startPlayback(target.points);
+        }
     }
 
     // 串行开始回放，确保一个手势完成后再注入下一个
@@ -254,6 +276,13 @@ public class AutoClickService extends AccessibilityService {
             }
         } catch (Throwable ignored) {}
         return "null";
+    }
+
+    private boolean isOnHomeScreen() {
+        String pkg = getActiveWindowPackage();
+        boolean onHome = pkg != null && (pkg.contains("launcher") || pkg.contains("home"));
+        android.util.Log.d(TAG, "isOnHomeScreen pkg=" + pkg + " => " + onHome);
+        return onHome;
     }
 }
 

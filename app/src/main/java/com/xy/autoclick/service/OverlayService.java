@@ -64,6 +64,11 @@ public class OverlayService extends Service {
     private long editSessionId = -1L;
     private int draggingIndex = -1;
     private android.widget.ImageView editModeOutlineView;
+    // 录制期为避免注入点击回流导致自触发，短时间内忽略接近注入点的触摸
+    private long ignoreTouchUntilMs = 0L;
+    private int ignoreTouchCenterX = Integer.MIN_VALUE;
+    private int ignoreTouchCenterY = Integer.MIN_VALUE;
+    private int ignoreTouchRadiusPx = 0;
 
     @Override
     public void onCreate() {
@@ -210,6 +215,18 @@ public class OverlayService extends Service {
                         tempRecords.add(new PointRecord(System.currentTimeMillis(), x, y, 0));
                         lastPointTimestampMs = now;
                         touchLayer.invalidate();
+                        // 录制时同步触发一次模拟点击与涟漪动画（通过辅助服务注入）
+                        try {
+                            android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
+                            boolean enabled = p.getBoolean("record_inject_enabled", true);
+                            if (enabled) {
+                                android.content.Intent tap = new android.content.Intent(OverlayService.this, AutoClickService.class);
+                                tap.setAction("ACTION_TAP_AT");
+                                tap.putExtra("x", x);
+                                tap.putExtra("y", y);
+                                startService(tap);
+                            }
+                        } catch (Throwable ignored) {}
                         return true;
                     }
                     return false;
@@ -623,6 +640,7 @@ public class OverlayService extends Service {
         container.addView(spinner, slp);
         spinner.setVisibility(isPlaybackRunning ? View.VISIBLE : View.GONE);
         container.setTag(spinner);
+        // 点击播放；长按切换“仅桌面执行”开关
         container.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -633,6 +651,16 @@ public class OverlayService extends Service {
                     return;
                 }
                 playSession(session);
+            }
+        });
+        container.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                session.homeOnly = !session.homeOnly;
+                repository.updateSessionHomeOnly(session.id, session.homeOnly);
+                Toast.makeText(OverlayService.this, session.homeOnly ? "已设为仅在桌面执行" : "已设为任意界面执行", Toast.LENGTH_SHORT).show();
+                android.util.Log.d(TAG, "Toggle homeOnly id=" + session.id + " => " + session.homeOnly);
+                return true;
             }
         });
         // 初始使能状态跟随播放状态

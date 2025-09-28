@@ -70,6 +70,17 @@ public class MainActivity extends AppCompatActivity {
         adapter = new PointAdapter();
         recyclerView.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
         recyclerView.setAdapter(adapter);
+
+        View btnSettings = findViewById(R.id.btn_settings);
+        if (btnSettings != null) {
+            btnSettings.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    startActivity(new Intent(MainActivity.this, SettingsActivity.class));
+                }
+            });
+        }
+
         // 监听选中点位变更并联动信息面板
         adapter.setOnPointSelectedListener(new PointAdapter.OnPointSelectedListener() {
             @Override

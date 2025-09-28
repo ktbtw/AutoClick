@@ -79,6 +79,7 @@ public class PointRepository {
                 so.put("id", session.id);
                 so.put("createdAt", session.createdAt);
                 if (session.title != null) so.put("title", session.title);
+                so.put("homeOnly", session.homeOnly);
                 JSONArray ps = new JSONArray();
                 for (PointRecord p : session.points) {
                     JSONObject o = new JSONObject();
@@ -119,7 +120,9 @@ public class PointRepository {
                         points.add(new PointRecord(pid, x, y, delay));
                     }
                 }
-                list.add(new RecordingSession(id, createdAt, title, points));
+                RecordingSession rec = new RecordingSession(id, createdAt, title, points);
+                rec.homeOnly = so.optBoolean("homeOnly", false);
+                list.add(rec);
             }
         } catch (JSONException ignore) {}
         return list;
@@ -138,6 +141,7 @@ public class PointRepository {
                 so.put("id", session.id);
                 so.put("createdAt", session.createdAt);
                 so.put("title", session.title);
+                so.put("homeOnly", session.homeOnly);
                 JSONArray ps = new JSONArray();
                 for (PointRecord p : session.points) {
                     JSONObject o = new JSONObject();
@@ -167,6 +171,7 @@ public class PointRepository {
                 so.put("id", session.id);
                 so.put("createdAt", session.createdAt);
                 so.put("title", session.title);
+                so.put("homeOnly", session.homeOnly);
                 JSONArray ps = new JSONArray();
                 for (PointRecord p : session.points) {
                     JSONObject o = new JSONObject();
@@ -199,6 +204,36 @@ public class PointRepository {
                 so.put("id", session.id);
                 so.put("createdAt", session.createdAt);
                 so.put("title", session.title);
+                so.put("homeOnly", session.homeOnly);
+                JSONArray ps = new JSONArray();
+                for (PointRecord p : session.points) {
+                    JSONObject o = new JSONObject();
+                    o.put("id", p.id);
+                    o.put("x", p.x);
+                    o.put("y", p.y);
+                    o.put("delay", p.delayMs);
+                    ps.put(o);
+                }
+                so.put("points", ps);
+                arr.put(so);
+            }
+        } catch (JSONException ignore) {}
+        sharedPreferences.edit().putString(KEY_SESSIONS, arr.toString()).apply();
+    }
+
+    public synchronized void updateSessionHomeOnly(long id, boolean homeOnly) {
+        List<RecordingSession> sessions = loadSessions();
+        for (RecordingSession s : sessions) {
+            if (s.id == id) { s.homeOnly = homeOnly; break; }
+        }
+        JSONArray arr = new JSONArray();
+        try {
+            for (RecordingSession session : sessions) {
+                JSONObject so = new JSONObject();
+                so.put("id", session.id);
+                so.put("createdAt", session.createdAt);
+                so.put("title", session.title);
+                so.put("homeOnly", session.homeOnly);
                 JSONArray ps = new JSONArray();
                 for (PointRecord p : session.points) {
                     JSONObject o = new JSONObject();
