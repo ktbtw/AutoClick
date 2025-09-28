@@ -54,6 +54,7 @@ public class OverlayService extends Service {
     private FrameLayout touchLayer;
     private android.content.BroadcastReceiver tapAnimReceiver;
     private android.content.BroadcastReceiver playbackStateReceiver;
+    private android.content.BroadcastReceiver overlayIconSettingsReceiver;
     private boolean isPlaybackRunning = false;
     private long pendingSessionId = -1L;
     private View reusableTapRipple;
@@ -109,6 +110,21 @@ public class OverlayService extends Service {
                 registerReceiver(tapCompletedReceiver, new android.content.IntentFilter("com.xy.autoclick.TAP_COMPLETED"), android.content.Context.RECEIVER_NOT_EXPORTED);
             } catch (Throwable ignored) {}
         }
+
+        // 监听悬浮国标图标设置变更，实时应用到图标
+        if (overlayIconSettingsReceiver == null) {
+            overlayIconSettingsReceiver = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(android.content.Context context, android.content.Intent intent) {
+                    if (intent != null && "com.xy.autoclick.OVERLAY_ICON_SETTINGS_CHANGED".equals(intent.getAction())) {
+                        try { applyIconSettingsToFloater(); } catch (Throwable ignored) {}
+                    }
+                }
+            };
+            try {
+                registerReceiver(overlayIconSettingsReceiver, new android.content.IntentFilter("com.xy.autoclick.OVERLAY_ICON_SETTINGS_CHANGED"), android.content.Context.RECEIVER_NOT_EXPORTED);
+            } catch (Throwable ignored) {}
+        }
     }
 
     @Nullable
@@ -157,6 +173,10 @@ public class OverlayService extends Service {
         if (tapCompletedReceiver != null) {
             try { unregisterReceiver(tapCompletedReceiver); } catch (Throwable ignored) {}
             tapCompletedReceiver = null;
+        }
+        if (overlayIconSettingsReceiver != null) {
+            try { unregisterReceiver(overlayIconSettingsReceiver); } catch (Throwable ignored) {}
+            overlayIconSettingsReceiver = null;
         }
     }
 
@@ -375,6 +395,12 @@ public class OverlayService extends Service {
     private void showFloatingIcon() {
         if (overlayIconView != null) return;
         overlayIconView = LayoutInflater.from(this).inflate(R.layout.overlay_icon, null, false);
+        try {
+            if (overlayIconView instanceof ViewGroup) {
+                ((ViewGroup) overlayIconView).setClipChildren(false);
+                ((ViewGroup) overlayIconView).setClipToPadding(false);
+            }
+        } catch (Throwable ignored) {}
         View btn = overlayIconView.findViewById(R.id.btn_floater);
         // 直接拖动：按下即进入拖动；抬起若未移动则视为点击展开
         btn.setOnTouchListener(new View.OnTouchListener() {
@@ -413,6 +439,7 @@ public class OverlayService extends Service {
                         // 记录最终位置
                         lastIconX = lp.x;
                         lastIconY = lp.y;
+                        try { overlayPrefs.edit().putInt("floater_x", lastIconX).putInt("floater_y", lastIconY).apply(); } catch (Throwable ignored) {}
                         if (!dragging && Math.abs(totalDx) < touchSlop && Math.abs(totalDy) < touchSlop && dt < 250) {
                             expandMenu();
                         }
@@ -436,6 +463,8 @@ public class OverlayService extends Service {
         lp.x = lastIconX;
         lp.y = lastIconY;
         windowManager.addView(overlayIconView, lp);
+        // 添加到窗口后再应用一次设置，确保布局参数生效
+        try { applyIconSettingsToFloater(); } catch (Throwable ignored) {}
     }
 
     private void removeFloatingIcon() {
@@ -443,6 +472,80 @@ public class OverlayService extends Service {
             windowManager.removeView(overlayIconView);
             overlayIconView = null;
         }
+    }
+
+    // 应用悬浮图标尺寸与动画设置
+    private void applyIconSettingsToFloater() {
+        try {
+            if (overlayIconView == null) return;
+            View btn = overlayIconView.findViewById(R.id.btn_floater);
+            if (btn == null) return;
+            android.content.SharedPreferences sp = getSharedPreferences("settings", MODE_PRIVATE);
+            int sizePercent = Math.min(200, Math.max(50, sp.getInt("overlay_icon_size_percent", 100)));
+            boolean rotate = sp.getBoolean("overlay_icon_rotate", false);
+            boolean bounce = sp.getBoolean("overlay_icon_bounce", false);
+            int rotateSpeedPercent = Math.min(300, Math.max(50, sp.getInt("overlay_icon_rotate_speed_percent", 100)));
+            int bounceHeightDp = Math.min(24, Math.max(0, sp.getInt("overlay_icon_bounce_height_dp", 6)));
+
+            int base = dp(48);
+            int w = Math.max(dp(24), Math.round(base * (sizePercent / 100f)));
+            int h = w;
+            android.view.ViewGroup.LayoutParams blp = btn.getLayoutParams();
+            if (blp != null) {
+                blp.width = w;
+                blp.height = h;
+                btn.setLayoutParams(blp);
+            }
+
+            // 取消裁切，保留上跳空间
+            try {
+                if (overlayIconView instanceof ViewGroup) {
+                    ((ViewGroup) overlayIconView).setClipChildren(false);
+                    ((ViewGroup) overlayIconView).setClipToPadding(false);
+                }
+            } catch (Throwable ignored) {}
+
+            btn.clearAnimation();
+            if (bounce) {
+                int padTop = dp(bounceHeightDp);
+                overlayIconView.setPadding(overlayIconView.getPaddingLeft(), padTop, overlayIconView.getPaddingRight(), overlayIconView.getPaddingBottom());
+            } else {
+                overlayIconView.setPadding(overlayIconView.getPaddingLeft(), 0, overlayIconView.getPaddingRight(), overlayIconView.getPaddingBottom());
+            }
+
+            if (rotate || bounce) {
+                android.view.animation.AnimationSet set = new android.view.animation.AnimationSet(true);
+                if (rotate) {
+                    android.view.animation.RotateAnimation ra = new android.view.animation.RotateAnimation(
+                            0f, 360f,
+                            android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f,
+                            android.view.animation.Animation.RELATIVE_TO_SELF, 0.5f
+                    );
+                    long baseDur = 2000L;
+                    long dur = Math.max(200L, Math.min(6000L, Math.round(baseDur * (100f / Math.max(1, rotateSpeedPercent)))));
+                    ra.setDuration(dur);
+                    ra.setRepeatCount(android.view.animation.Animation.INFINITE);
+                    ra.setInterpolator(new android.view.animation.LinearInterpolator());
+                    set.addAnimation(ra);
+                }
+                if (bounce) {
+                    int by = dp(bounceHeightDp);
+                    android.view.animation.TranslateAnimation ta = new android.view.animation.TranslateAnimation(0, 0, 0, -by);
+                    ta.setDuration(600);
+                    ta.setRepeatMode(android.view.animation.Animation.REVERSE);
+                    ta.setRepeatCount(android.view.animation.Animation.INFINITE);
+                    ta.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+                    set.addAnimation(ta);
+                }
+                btn.startAnimation(set);
+            }
+            // 确保窗口立即应用尺寸/内边距调整
+            try {
+                if (windowManager != null && overlayIconView.getWindowToken() != null) {
+                    windowManager.updateViewLayout(overlayIconView, overlayIconView.getLayoutParams());
+                }
+            } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     private void expandMenu() {
