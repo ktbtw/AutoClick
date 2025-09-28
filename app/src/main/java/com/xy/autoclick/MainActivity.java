@@ -132,6 +132,42 @@ public class MainActivity extends AppCompatActivity {
                     sessionAdapter.notifyItemChanged(pos);
                 }
             }
+            @Override
+            public void onChildDraw(android.graphics.Canvas c, androidx.recyclerview.widget.RecyclerView recyclerView, androidx.recyclerview.widget.RecyclerView.ViewHolder viewHolder, float dX, float dY, int actionState, boolean isCurrentlyActive) {
+                super.onChildDraw(c, recyclerView, viewHolder, dX, dY, actionState, isCurrentlyActive);
+                if (actionState != androidx.recyclerview.widget.ItemTouchHelper.ACTION_STATE_SWIPE) return;
+                android.view.View itemView = viewHolder.itemView;
+                int iconSize = (int) (itemView.getResources().getDisplayMetrics().density * 24 + 0.5f);
+                int iconPad = (int) (itemView.getResources().getDisplayMetrics().density * 16 + 0.5f);
+                android.graphics.Paint paint = new android.graphics.Paint();
+                paint.setStyle(android.graphics.Paint.Style.FILL);
+                android.graphics.drawable.Drawable icon = null;
+                if (dX > 0) {
+                    // 右滑：重命名（编辑）
+                    paint.setColor(androidx.core.content.ContextCompat.getColor(MainActivity.this, R.color.colorPrimaryContainer));
+                    c.drawRect(itemView.getLeft(), itemView.getTop(), itemView.getLeft() + dX, itemView.getBottom(), paint);
+                    icon = androidx.core.content.ContextCompat.getDrawable(MainActivity.this, R.drawable.ic_edit_24);
+                    if (icon != null) {
+                        int left = itemView.getLeft() + iconPad;
+                        int top = itemView.getTop() + (itemView.getHeight() - iconSize) / 2;
+                        icon.setBounds(left, top, left + iconSize, top + iconSize);
+                        icon.setTint(androidx.core.content.ContextCompat.getColor(MainActivity.this, R.color.colorOnPrimaryContainer));
+                        icon.draw(c);
+                    }
+                } else if (dX < 0) {
+                    // 左滑：删除
+                    paint.setColor(android.graphics.Color.parseColor("#FFF2E7"));
+                    c.drawRect(itemView.getRight() + dX, itemView.getTop(), itemView.getRight(), itemView.getBottom(), paint);
+                    icon = androidx.core.content.ContextCompat.getDrawable(MainActivity.this, R.drawable.ic_delete_24);
+                    if (icon != null) {
+                        int right = itemView.getRight() - iconPad;
+                        int top = itemView.getTop() + (itemView.getHeight() - iconSize) / 2;
+                        icon.setBounds(right - iconSize, top, right, top + iconSize);
+                        icon.setTint(android.graphics.Color.parseColor("#C62828"));
+                        icon.draw(c);
+                    }
+                }
+            }
         }).attachToRecyclerView(rvSessions);
         sessionAdapter.setOnSessionClickListener(new SessionAdapter.OnSessionClickListener() {
             @Override

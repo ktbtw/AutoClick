@@ -103,9 +103,9 @@ public class AutoClickService extends AccessibilityService {
 
     private void performSingleTap(int x, int y, long durationMs) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
-        // 将记录时的本地坐标转换为屏幕绝对坐标（补偿状态栏高度）
+        // 直接使用原始屏幕坐标，避免横屏偏移
         int adjustedX = x;
-        int adjustedY = y + getStatusBarHeight();
+        int adjustedY = y;
         android.util.Log.d(TAG, "performSingleTap immediate x=" + x + ", y=" + y + ", adjusted=(" + adjustedX + "," + adjustedY + ") dur=" + durationMs);
         // 先广播动画，降低感知延迟
         try {
@@ -149,7 +149,7 @@ public class AutoClickService extends AccessibilityService {
             return;
         }
         int adjustedX = x;
-        int adjustedY = y + getStatusBarHeight();
+        int adjustedY = y;
         android.util.Log.d(TAG, "performSingleTap queued x=" + x + ", y=" + y + ", adjusted=(" + adjustedX + "," + adjustedY + ") dur=" + durationMs + ", idx=" + playingIndex);
         try {
             android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);

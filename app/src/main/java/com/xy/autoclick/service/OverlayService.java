@@ -200,17 +200,26 @@ public class OverlayService extends Service {
             protected void onDraw(Canvas canvas) {
                 super.onDraw(canvas);
                 final int size = tempRecords.size();
+                // 将屏幕绝对坐标转换为本视图坐标：减去当前视图在屏幕上的偏移
+                int[] loc = new int[2];
+                try { getLocationOnScreen(loc); } catch (Throwable ignored) {}
+                final int offX = loc[0];
+                final int offY = loc[1];
                 for (int i = 0; i < size; i++) {
                     PointRecord p = tempRecords.get(i);
-                    // icon: filled circle + border + order number
-                    canvas.drawCircle(p.x, p.y, 24f, fillPaint);
-                    canvas.drawCircle(p.x, p.y, 24f, borderPaint);
+                    int drawX = p.x - offX;
+                    int drawY = p.y - offY;
+                    canvas.drawCircle(drawX, drawY, 24f, fillPaint);
+                    canvas.drawCircle(drawX, drawY, 24f, borderPaint);
                     String num = String.valueOf(i + 1);
-                    float y = p.y - (textPaint.descent() + textPaint.ascent()) / 2f;
-                    canvas.drawText(num, p.x, y, textPaint);
+                    float y = drawY - (textPaint.descent() + textPaint.ascent()) / 2f;
+                    canvas.drawText(num, drawX, y, textPaint);
                 }
             }
         };
+        // TouchLayer 全屏覆盖，坐标原点位于状态栏下方，因此绘制时需减去状态栏高度
+        // 提供安全方法获取状态栏高度
+        
         // 根据设置决定是否显示阴影
         try {
             android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
@@ -222,8 +231,9 @@ public class OverlayService extends Service {
         touchLayer.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
-                int x = (int) event.getX();
-                int y = (int) event.getY();
+                // 使用原始屏幕坐标，确保录制与回放坐标空间一致（尤其横屏）
+                int x = (int) event.getRawX();
+                int y = (int) event.getRawY();
                 // 若处于注入保护窗口内且接近最近一次注入点，则直接吞掉，避免回流
                 long nowCheck = android.os.SystemClock.uptimeMillis();
                 if (nowCheck < ignoreTouchUntilMs && ignoreTouchRadiusPx > 0 &&
@@ -947,6 +957,15 @@ public class OverlayService extends Service {
         return (int) (dp * density + 0.5f);
     }
 
+    private int getStatusBarHeightSafe() {
+        int result = 0;
+        try {
+            int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+            if (resId > 0) result = getResources().getDimensionPixelSize(resId);
+        } catch (Throwable ignored) {}
+        return result;
+    }
+
     private void attachFinishButton() {
         if (finishButtonView != null) return;
         TextView tv = new TextView(this);
@@ -1084,10 +1103,8 @@ public class OverlayService extends Service {
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     type,
-                    // 可输入、可聚焦，不拦截外部点击；允许弹出输入法
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                            | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
+                    // 可输入可聚焦（不设置 NOT_FOCUSABLE/NOT_TOUCH_MODAL），更易唤醒输入法
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT
             );
             lp.gravity = Gravity.CENTER;
@@ -1124,6 +1141,16 @@ public class OverlayService extends Service {
                         if (imm != null) imm.showSoftInput(etName, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
                     }
                 });
+                // 兜底：部分 ROM 上需要延时强制显示
+                etName.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                            if (imm != null) imm.toggleSoftInput(android.view.inputmethod.InputMethodManager.SHOW_FORCED, 0);
+                        } catch (Throwable ignored) {}
+                    }
+                }, 200);
             }
 
             View.OnClickListener doDismiss = new View.OnClickListener() {
