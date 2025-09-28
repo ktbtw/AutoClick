@@ -10,6 +10,7 @@ public class RecordingSession {
     public long createdAt;
     public String title;
     public List<PointRecord> points = new ArrayList<>();
+    public boolean homeOnly = false;
 
     public RecordingSession(long id, long createdAt, @NonNull List<PointRecord> points) {
         this.id = id;

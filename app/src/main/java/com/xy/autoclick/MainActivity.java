@@ -8,6 +8,11 @@ import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.TextView;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.util.TypedValue;
+import android.view.Gravity;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -41,6 +46,13 @@ public class MainActivity extends AppCompatActivity {
     private Chip chipOverlay;
     private ExtendedFloatingActionButton fabStart; // deprecated in layout; kept if referenced elsewhere
     private android.content.BroadcastReceiver sessionsUpdatedReceiver;
+	private android.widget.EditText delayEditView;
+	private ViewGroup delayEditParent;
+	private int delayEditIndex = -1;
+	private View delayInlineContainer;
+    private boolean isModalDialogVisible = false;
+    private boolean isInlineEditingDelay = false;
+    private boolean pendingRefreshAfterEdit = false;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -65,6 +77,16 @@ public class MainActivity extends AppCompatActivity {
                 selectedPointIndex = index;
                 repository.saveSelectedPointIndex(selectedPointIndex);
                 updateSelectedInfo(index, selectedSession == null ? null : selectedSession.points);
+            }
+        });
+
+		// 点击“到下一个:xxxms”进入内联编辑
+		selectedInfoView.setOnClickListener(new View.OnClickListener() {
+			@Override
+			public void onClick(View v) {
+                android.util.Log.d("MainActivity", "selectedInfoView clicked, index=" + selectedPointIndex
+                        + ", session=" + (selectedSession == null ? -1 : selectedSession.id));
+				startEditDelayInline();
             }
         });
         sessionAdapter = new SessionAdapter();
@@ -129,11 +151,18 @@ public class MainActivity extends AppCompatActivity {
                                     repository.saveSelectedPointIndex(-1);
                                 }
                                 refreshPointsAndSessions();
+                                isModalDialogVisible = false;
                             }
                         })
-                        .setNegativeButton("取消", null)
+                        .setNegativeButton("取消", new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface dialog, int which) {
+                                isModalDialogVisible = false;
+                            }
+                        })
                         ;
-                builderDelete.show();
+                android.app.Dialog dlg = builderDelete.show();
+                isModalDialogVisible = true;
             }
             @Override
             public void onRename(com.xy.autoclick.model.RecordingSession s) {
@@ -229,6 +258,12 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void refreshPointsAndSessions() {
+        // 编辑态下不立即刷新，标记刷新待办。避免清空到最后一个时强制退出编辑
+        if (isInlineEditingDelay) {
+            pendingRefreshAfterEdit = true;
+            android.util.Log.d("MainActivity", "defer refresh due to inline editing");
+            return;
+        }
         java.util.List<com.xy.autoclick.model.RecordingSession> sessions = repository.loadSessions();
         sessionAdapter.submitList(sessions);
         long savedSessionId = repository.loadSelectedSessionId();
@@ -241,12 +276,9 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         if (selectedSession == null && !sessions.isEmpty()) {
-            // 未选择则不显示点位
-            adapter.submitList(new java.util.ArrayList<PointRecord>());
-            adapter.setSelected(RecyclerView.NO_POSITION);
-            selectedInfoView.setText(getString(R.string.no_record_selected));
-            recordSummaryView.setText(getString(R.string.no_record_selected));
-            return;
+            // 默认选中第一个，并持久化
+            selectedSession = sessions.get(0);
+            repository.saveSelectedSessionId(selectedSession.id);
         }
         java.util.List<PointRecord> list = selectedSession == null ? new java.util.ArrayList<PointRecord>() : selectedSession.points;
         adapter.submitList(list);
@@ -259,6 +291,12 @@ public class MainActivity extends AppCompatActivity {
             updateSelectedInfo(selectedPointIndex, list);
         }
         recordSummaryView.setText(list == null || list.isEmpty() ? getString(R.string.no_points) : getString(R.string.record_summary, list.size()));
+
+        // 同步高亮事件项
+        if (selectedSession != null) {
+            int idx = findSessionIndex(selectedSession);
+            if (idx >= 0) sessionAdapter.setSelected(idx);
+        }
     }
 
     private int findSessionIndex(com.xy.autoclick.model.RecordingSession s) {
@@ -276,7 +314,175 @@ public class MainActivity extends AppCompatActivity {
         }
         PointRecord cur = list.get(index);
         long toNext = cur.delayMs;
-        selectedInfoView.setText("坐标(" + cur.x + "," + cur.y + ") · 到下一个:" + toNext + "ms");
+        selectedInfoView.setText("坐标(" + cur.x + "," + cur.y + ") · 时间:" + toNext + "ms");
+    }
+
+    private void startEditDelayInline() {
+        if (selectedSession == null || selectedSession.points == null) return;
+        int index = selectedPointIndex;
+        if (index < 0 || index >= selectedSession.points.size()) return;
+        if (delayInlineContainer != null || delayEditView != null) {
+            android.util.Log.w("MainActivity", "startEditDelayInline ignored: already editing");
+            return;
+        }
+        isInlineEditingDelay = true;
+
+        PointRecord cur = selectedSession.points.get(index);
+        String prefix = "坐标(" + cur.x + "," + cur.y + ") · 时间:";
+
+        // 构造内联容器: 前缀 + 数字输入框 + 后缀"ms"
+        android.widget.LinearLayout container = new android.widget.LinearLayout(this);
+        container.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        android.view.ViewGroup.LayoutParams oldLp = selectedInfoView.getLayoutParams();
+        container.setLayoutParams(oldLp);
+        // 基线对齐在子视图添加后再设置，避免越界
+        // 继承 selectedInfoView 的内边距
+        container.setPadding(selectedInfoView.getPaddingLeft(), selectedInfoView.getPaddingTop(), selectedInfoView.getPaddingRight(), selectedInfoView.getPaddingBottom());
+        android.util.Log.d("MainActivity", "create inline container done");
+
+        android.widget.TextView tvPrefix = new android.widget.TextView(this);
+        tvPrefix.setText(prefix);
+        // 继承文本样式
+        tvPrefix.setTextColor(selectedInfoView.getCurrentTextColor());
+        tvPrefix.setTextSize(TypedValue.COMPLEX_UNIT_PX, selectedInfoView.getTextSize());
+        tvPrefix.setTypeface(selectedInfoView.getTypeface());
+        tvPrefix.setIncludeFontPadding(false);
+
+        delayEditView = new android.widget.EditText(this);
+        delayEditView.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        delayEditView.setSingleLine(true);
+        delayEditView.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        delayEditView.setBackground(null);
+        delayEditView.setIncludeFontPadding(false);
+        delayEditView.setPadding(0, 0, 0, 0);
+        delayEditView.setMinHeight(0);
+        delayEditView.setMinimumHeight(0);
+        // 保证清空为""时仍有可点击/可见宽度，避免视图收缩导致无法继续输入
+        try {
+            delayEditView.setMinEms(1);
+        } catch (Throwable ignored) {}
+        int minPx = (int) (getResources().getDisplayMetrics().density * 24 + 0.5f);
+        delayEditView.setMinWidth(minPx);
+        delayEditView.setText(String.valueOf(cur.delayMs));
+        delayEditView.setSelection(delayEditView.getText().length());
+        // 继承文本样式
+        delayEditView.setTextColor(selectedInfoView.getCurrentTextColor());
+        delayEditView.setTextSize(TypedValue.COMPLEX_UNIT_PX, selectedInfoView.getTextSize());
+        delayEditView.setTypeface(selectedInfoView.getTypeface());
+
+        android.widget.TextView tvSuffix = new android.widget.TextView(this);
+        tvSuffix.setText("ms");
+        // 继承文本样式
+        tvSuffix.setTextColor(selectedInfoView.getCurrentTextColor());
+        tvSuffix.setTextSize(TypedValue.COMPLEX_UNIT_PX, selectedInfoView.getTextSize());
+        tvSuffix.setTypeface(selectedInfoView.getTypeface());
+        tvSuffix.setIncludeFontPadding(false);
+
+        container.addView(tvPrefix);
+        container.addView(delayEditView);
+        container.addView(tvSuffix);
+        // 现在子视图已经添加，安全设置基线对齐
+        try {
+            container.setBaselineAligned(true);
+            container.setBaselineAlignedChildIndex(1);
+        } catch (Throwable t) {
+            android.util.Log.w("MainActivity", "setBaselineAlignedChildIndex failed", t);
+        }
+
+        ViewGroup parent = (ViewGroup) selectedInfoView.getParent();
+        delayEditParent = parent;
+        delayEditIndex = parent.indexOfChild(selectedInfoView);
+        parent.removeView(selectedInfoView);
+        parent.addView(container, delayEditIndex);
+        delayInlineContainer = container;
+
+        delayEditView.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(delayEditView, InputMethodManager.SHOW_IMPLICIT);
+        delayEditView.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                if (!hasFocus) {
+                    if (isModalDialogVisible) {
+                        android.util.Log.d("MainActivity", "lost focus due to dialog, cancel without save");
+                        cancelEditDelayInlineNoSave();
+                        return;
+                    }
+                    android.util.Log.d("MainActivity", "delayEditView lost focus, finish editing");
+                    finishEditDelayInline();
+                }
+            }
+        });
+        delayEditView.setOnEditorActionListener(new android.widget.TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(android.widget.TextView v, int actionId, android.view.KeyEvent event) {
+                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    android.util.Log.d("MainActivity", "IME_ACTION_DONE, finish editing");
+                    finishEditDelayInline();
+                    return true;
+                }
+                return false;
+            }
+        });
+    }
+
+    private void finishEditDelayInline() {
+        if (delayEditView == null || selectedSession == null || selectedSession.points == null) return;
+        try {
+            String s = delayEditView.getText().toString().trim();
+            long v;
+            if (s.isEmpty()) {
+                // 空输入按 0 处理，避免还原到旧值
+                v = 0L;
+            } else {
+                v = Math.max(0, Long.parseLong(s));
+            }
+            int index = selectedPointIndex;
+            if (index >= 0 && index < selectedSession.points.size()) {
+                selectedSession.points.get(index).delayMs = v;
+                repository.updateSessionPoints(selectedSession.id, selectedSession.points);
+                android.util.Log.d("MainActivity", "Saved delayMs=" + v + " for index=" + index + ", session=" + selectedSession.id);
+                updateSelectedInfo(index, selectedSession.points);
+            }
+        } catch (Throwable t) {
+            android.util.Log.e("MainActivity", "finishEditDelayInline error", t);
+        }
+        // 恢复视图
+        ViewGroup parent = delayEditParent;
+        int idx = delayEditIndex;
+        if (parent != null && idx >= 0) {
+            if (delayInlineContainer != null) parent.removeView(delayInlineContainer);
+            else if (delayEditView != null) parent.removeView(delayEditView);
+            parent.addView(selectedInfoView, idx);
+        }
+        delayInlineContainer = null;
+        delayEditView = null; delayEditParent = null; delayEditIndex = -1;
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(selectedInfoView.getWindowToken(), 0);
+        boolean shouldRefresh = pendingRefreshAfterEdit;
+        isInlineEditingDelay = false;
+        pendingRefreshAfterEdit = false;
+        if (shouldRefresh) {
+            android.util.Log.d("MainActivity", "apply pending refresh after edit");
+            refreshPointsAndSessions();
+        }
+    }
+
+    // 数据刷新时若仍在编辑，取消编辑但不保存，避免空文本导致异常
+    private void cancelEditDelayInlineNoSave() {
+        if (delayEditView == null && delayInlineContainer == null) return;
+        ViewGroup parent = delayEditParent;
+        int idx = delayEditIndex;
+        if (parent != null && idx >= 0) {
+            if (delayInlineContainer != null) parent.removeView(delayInlineContainer);
+            else if (delayEditView != null) parent.removeView(delayEditView);
+            parent.addView(selectedInfoView, idx);
+        }
+        delayInlineContainer = null;
+        delayEditView = null; delayEditParent = null; delayEditIndex = -1;
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(selectedInfoView.getWindowToken(), 0);
+        isInlineEditingDelay = false;
     }
 
     private void updateStatuses() {

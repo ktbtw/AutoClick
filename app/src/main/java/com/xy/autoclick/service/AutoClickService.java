@@ -17,6 +17,15 @@ import java.util.List;
 
 public class AutoClickService extends AccessibilityService {
 
+    private android.os.Handler playHandler;
+    private volatile boolean isPlaying = false;
+    private static final String ACTION_PLAYBACK_STARTED = "com.xy.autoclick.PLAYBACK_STARTED";
+    private static final String ACTION_PLAYBACK_FINISHED = "com.xy.autoclick.PLAYBACK_FINISHED";
+    private static final String TAG = "AutoClickPlay";
+    // 串行回放所需的临时状态
+    private java.util.List<PointRecord> playingPoints;
+    private int playingIndex = 0;
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         // no-op
@@ -30,26 +39,54 @@ public class AutoClickService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        playHandler = new Handler(Looper.getMainLooper());
+        android.util.Log.d(TAG, "onServiceConnected");
     }
 
     @Override
     public int onStartCommand(android.content.Intent intent, int flags, int startId) {
         if (intent != null) {
             String action = intent.getAction();
+            android.util.Log.d(TAG, "onStartCommand action=" + action);
             if ("ACTION_TRIGGER_CLICK".equals(action)) {
                 performSingleTap(540, 1200, 50);
             } else if ("ACTION_PLAY_SEQUENCE".equals(action)) {
                 playSequence();
             } else if ("ACTION_PLAY_SESSION".equals(action)) {
                 long sid = intent.getLongExtra("sessionId", -1L);
+                android.util.Log.d(TAG, "ACTION_PLAY_SESSION sid=" + sid);
                 if (sid > 0) playSessionById(sid);
             } else if ("ACTION_TAP_AT".equals(action)) {
                 int x = intent.getIntExtra("x", -1);
                 int y = intent.getIntExtra("y", -1);
+                android.util.Log.d(TAG, "ACTION_TAP_AT x=" + x + " y=" + y);
                 if (x >= 0 && y >= 0) performSingleTap(x, y, 50);
             }
         }
-        return super.onStartCommand(intent, flags, startId);
+        // 无需前台保活，避免系统要求 startForeground
+        return START_NOT_STICKY;
+    }
+
+    private void cancelPlaybackIfRunning() {
+        android.util.Log.d(TAG, "cancelPlaybackIfRunning isPlaying=" + isPlaying);
+        if (playHandler != null) {
+            playHandler.removeCallbacksAndMessages(null);
+        }
+        if (isPlaying) {
+            isPlaying = false;
+            sendPlaybackBroadcast(ACTION_PLAYBACK_FINISHED);
+        }
+        playingPoints = null;
+        playingIndex = 0;
+    }
+
+    private void sendPlaybackBroadcast(String action) {
+        try {
+            android.util.Log.d(TAG, "sendPlaybackBroadcast action=" + action);
+            android.content.Intent i = new android.content.Intent(action);
+            i.setPackage(getPackageName());
+            sendBroadcast(i);
+        } catch (Throwable ignored) {}
     }
 
     private void performSingleTap(int x, int y, long durationMs) {
@@ -57,22 +94,8 @@ public class AutoClickService extends AccessibilityService {
         // 将记录时的本地坐标转换为屏幕绝对坐标（补偿状态栏高度）
         int adjustedX = x;
         int adjustedY = y + getStatusBarHeight();
-        Path path = new Path();
-        path.moveTo(adjustedX, adjustedY);
-        GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, durationMs);
-        GestureDescription gesture = new GestureDescription.Builder().addStroke(stroke).build();
-        dispatchGesture(gesture, new GestureResultCallback() {
-            @Override
-            public void onCompleted(GestureDescription gestureDescription) {
-                super.onCompleted(gestureDescription);
-            }
-
-            @Override
-            public void onCancelled(GestureDescription gestureDescription) {
-                super.onCancelled(gestureDescription);
-            }
-        }, null);
-        // 通知 OverlayService 渲染点击动画
+        android.util.Log.d(TAG, "performSingleTap immediate x=" + x + ", y=" + y + ", adjusted=(" + adjustedX + "," + adjustedY + ") dur=" + durationMs);
+        // 先广播动画，降低感知延迟
         try {
             android.content.Intent anim = new android.content.Intent("com.xy.autoclick.SHOW_TAP_ANIM");
             anim.setPackage(getPackageName());
@@ -80,6 +103,64 @@ public class AutoClickService extends AccessibilityService {
             anim.putExtra("y", adjustedY);
             sendBroadcast(anim);
         } catch (Throwable ignored) {}
+
+        Path path = new Path();
+        path.moveTo(adjustedX, adjustedY);
+        GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, durationMs);
+        GestureDescription gesture = new GestureDescription.Builder().addStroke(stroke).build();
+        android.util.Log.d(TAG, "dispatchGesture (immediate) start");
+        dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gestureDescription) {
+                super.onCompleted(gestureDescription);
+                android.util.Log.d(TAG, "dispatchGesture (immediate) onCompleted");
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gestureDescription) {
+                super.onCancelled(gestureDescription);
+                android.util.Log.d(TAG, "dispatchGesture (immediate) onCancelled");
+            }
+        }, null);
+    }
+
+    // 带完成回调的点击（用于串行队列）
+    private void performSingleTap(int x, int y, long durationMs, final java.lang.Runnable onDone) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            if (onDone != null) onDone.run();
+            return;
+        }
+        int adjustedX = x;
+        int adjustedY = y + getStatusBarHeight();
+        android.util.Log.d(TAG, "performSingleTap queued x=" + x + ", y=" + y + ", adjusted=(" + adjustedX + "," + adjustedY + ") dur=" + durationMs + ", idx=" + playingIndex);
+        try {
+            android.content.Intent anim = new android.content.Intent("com.xy.autoclick.SHOW_TAP_ANIM");
+            anim.setPackage(getPackageName());
+            anim.putExtra("x", adjustedX);
+            anim.putExtra("y", adjustedY);
+            sendBroadcast(anim);
+        } catch (Throwable ignored) {}
+
+        Path path = new Path();
+        path.moveTo(adjustedX, adjustedY);
+        GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, durationMs);
+        GestureDescription gesture = new GestureDescription.Builder().addStroke(stroke).build();
+        android.util.Log.d(TAG, "dispatchGesture (queued) start idx=" + playingIndex);
+        dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gestureDescription) {
+                super.onCompleted(gestureDescription);
+                android.util.Log.d(TAG, "dispatchGesture (queued) onCompleted idx=" + playingIndex);
+                if (onDone != null) onDone.run();
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gestureDescription) {
+                super.onCancelled(gestureDescription);
+                android.util.Log.d(TAG, "dispatchGesture (queued) onCancelled idx=" + playingIndex);
+                if (onDone != null) onDone.run();
+            }
+        }, null);
     }
 
     private int getStatusBarHeight() {
@@ -88,6 +169,7 @@ public class AutoClickService extends AccessibilityService {
         if (resId > 0) {
             result = getResources().getDimensionPixelSize(resId);
         }
+        android.util.Log.d(TAG, "getStatusBarHeight=" + result);
         return result;
     }
 
@@ -95,19 +177,8 @@ public class AutoClickService extends AccessibilityService {
         PointRepository repo = new PointRepository(this);
         final List<PointRecord> list = repo.load();
         if (list.isEmpty()) return;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
-        Handler handler = new Handler(Looper.getMainLooper());
-        long acc = 0;
-        for (final PointRecord p : list) {
-            final long delay = acc; // 首帧立即执行，其后累加自身延时
-            handler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    performSingleTap(p.x, p.y, 50);
-                }
-            }, delay);
-            acc += p.delayMs;
-        }
+        android.util.Log.d(TAG, "playSequence size=" + list.size());
+        startPlayback(list);
     }
 
     private void playSessionById(long sessionId) {
@@ -118,19 +189,71 @@ public class AutoClickService extends AccessibilityService {
             if (s.id == sessionId) { target = s; break; }
         }
         if (target == null || target.points == null || target.points.isEmpty()) return;
+        android.util.Log.d(TAG, "playSessionById id=" + sessionId + ", points=" + target.points.size());
+        startPlayback(target.points);
+    }
+
+    // 串行开始回放，确保一个手势完成后再注入下一个
+    private void startPlayback(java.util.List<PointRecord> points) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
-        Handler handler = new Handler(Looper.getMainLooper());
-        long acc = 0;
-        for (final PointRecord p : target.points) {
-            final long delay = acc; // 第一笔立即点击
-            handler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    performSingleTap(p.x, p.y, 50);
-                }
-            }, delay);
-            acc += p.delayMs;
+        android.util.Log.d(TAG, "startPlayback size=" + (points == null ? -1 : points.size()) + ", activeWindow=" + getActiveWindowPackage());
+        cancelPlaybackIfRunning();
+        if (playHandler == null) playHandler = new Handler(Looper.getMainLooper());
+        isPlaying = true;
+        sendPlaybackBroadcast(ACTION_PLAYBACK_STARTED);
+        playingPoints = new java.util.ArrayList<>(points);
+        playingIndex = 0;
+        // 立即播放第一个点
+        playNextInQueue(/*delayBefore=*/0);
+    }
+
+    private void playNextInQueue(long delayBeforeMs) {
+        if (!isPlaying || playingPoints == null) {
+            finishPlayback();
+            return;
         }
+        if (playingIndex >= playingPoints.size()) {
+            finishPlayback();
+            return;
+        }
+        final PointRecord current = playingPoints.get(playingIndex);
+        android.util.Log.d(TAG, "playNextInQueue idx=" + playingIndex + ", delayBeforeMs=" + delayBeforeMs + ", x=" + current.x + ", y=" + current.y + ", prevDelayMs=" + (playingIndex > 0 ? playingPoints.get(playingIndex - 1).delayMs : 0));
+        // 在指定延迟后注入点击，完成后推进到下一个
+        playHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                performSingleTap(current.x, current.y, 50, new Runnable() {
+                    @Override
+                    public void run() {
+                        // 当前完成，推进索引，并用当前点记录的 delay 作为到下一点的间隔
+                        playingIndex++;
+                        long nextDelay = (playingIndex - 1 >= 0 && playingIndex - 1 < playingPoints.size())
+                                ? Math.max(0, playingPoints.get(playingIndex - 1).delayMs)
+                                : 0;
+                        android.util.Log.d(TAG, "gestureDone, next idx=" + playingIndex + ", nextDelay=" + nextDelay);
+                        playNextInQueue(nextDelay);
+                    }
+                });
+            }
+        }, Math.max(0, delayBeforeMs));
+    }
+
+    private void finishPlayback() {
+        android.util.Log.d(TAG, "finishPlayback isPlaying=" + isPlaying + ", idx=" + playingIndex + "/" + (playingPoints == null ? -1 : playingPoints.size()));
+        isPlaying = false;
+        playingPoints = null;
+        playingIndex = 0;
+        sendPlaybackBroadcast(ACTION_PLAYBACK_FINISHED);
+    }
+
+    private String getActiveWindowPackage() {
+        try {
+            android.view.accessibility.AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null && root.getPackageName() != null) {
+                return String.valueOf(root.getPackageName());
+            }
+        } catch (Throwable ignored) {}
+        return "null";
     }
 }
 

@@ -52,6 +52,10 @@ public class OverlayService extends Service {
     private PointRepository repository;
     private FrameLayout touchLayer;
     private android.content.BroadcastReceiver tapAnimReceiver;
+    private android.content.BroadcastReceiver playbackStateReceiver;
+    private boolean isPlaybackRunning = false;
+    private long pendingSessionId = -1L;
+    private View reusableTapRipple;
     private java.util.List<PointRecord> tempRecords = new java.util.ArrayList<>();
     private View finishButtonView;
     private View saveEditButtonView;
@@ -108,6 +112,10 @@ public class OverlayService extends Service {
         if (tapAnimReceiver != null) {
             try { unregisterReceiver(tapAnimReceiver); } catch (Throwable ignored) {}
             tapAnimReceiver = null;
+        }
+        if (playbackStateReceiver != null) {
+            try { unregisterReceiver(playbackStateReceiver); } catch (Throwable ignored) {}
+            playbackStateReceiver = null;
         }
     }
 
@@ -485,36 +493,72 @@ public class OverlayService extends Service {
             };
             registerReceiver(tapAnimReceiver, new android.content.IntentFilter("com.xy.autoclick.SHOW_TAP_ANIM"), android.content.Context.RECEIVER_NOT_EXPORTED);
         }
+
+        // 注册回放状态广播，禁用/启用回放按钮
+        if (playbackStateReceiver == null) {
+            playbackStateReceiver = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(android.content.Context context, android.content.Intent intent) {
+                    String act = intent.getAction();
+                    android.util.Log.d(TAG, "playbackStateReceiver onReceive act=" + act);
+                    if ("com.xy.autoclick.PLAYBACK_STARTED".equals(act)) {
+                        isPlaybackRunning = true;
+                        updateGlobalButtonsEnabled(false);
+                    } else if ("com.xy.autoclick.PLAYBACK_FINISHED".equals(act)) {
+                        isPlaybackRunning = false;
+                        updateGlobalButtonsEnabled(true);
+                        if (pendingSessionId > 0) {
+                            long sid = pendingSessionId;
+                            pendingSessionId = -1L;
+                            android.util.Log.d(TAG, "auto play pending session sid=" + sid);
+                            // 查找会话并触发
+                            java.util.List<RecordingSession> sessions = repository.loadSessions();
+                            for (RecordingSession s : sessions) {
+                                if (s.id == sid) { playSession(s); break; }
+                            }
+                        }
+                    }
+                }
+            };
+            android.content.IntentFilter f = new android.content.IntentFilter();
+            f.addAction("com.xy.autoclick.PLAYBACK_STARTED");
+            f.addAction("com.xy.autoclick.PLAYBACK_FINISHED");
+            registerReceiver(playbackStateReceiver, f, android.content.Context.RECEIVER_NOT_EXPORTED);
+        }
     }
 
     // 在屏幕坐标 (x,y) 位置绘制一次涟漪动画
     private void showTapRipple(int x, int y) {
         try {
-            final View ripple = new View(this);
-            ripple.setBackgroundResource(R.drawable.anim_tap_ripple);
+            final View ripple;
+            if (reusableTapRipple == null) {
+                reusableTapRipple = new View(this);
+                reusableTapRipple.setBackgroundResource(R.drawable.anim_tap_ripple);
+            }
+            ripple = reusableTapRipple;
             int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                     : WindowManager.LayoutParams.TYPE_PHONE;
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    dp(64), dp(64),
-                    type,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT
-            );
-            lp.gravity = Gravity.TOP | Gravity.START;
+            WindowManager.LayoutParams lp = (WindowManager.LayoutParams) ripple.getLayoutParams();
+            if (lp == null) {
+                lp = new WindowManager.LayoutParams(
+                        dp(64), dp(64),
+                        type,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        PixelFormat.TRANSLUCENT
+                );
+                lp.gravity = Gravity.TOP | Gravity.START;
+                windowManager.addView(ripple, lp);
+            }
             lp.x = x - dp(32);
             lp.y = y - dp(32);
-            windowManager.addView(ripple, lp);
+            windowManager.updateViewLayout(ripple, lp);
             android.graphics.drawable.Drawable d = ripple.getBackground();
             if (d instanceof android.graphics.drawable.Animatable) {
+                // 重启动画，确保每次点击都有可见效果
+                try { ((android.graphics.drawable.Animatable) d).stop(); } catch (Throwable ignored) {}
                 ((android.graphics.drawable.Animatable) d).start();
             }
-            ripple.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    try { windowManager.removeView(ripple); } catch (Throwable ignored) {}
-                }
-            }, 600);
         } catch (Throwable ignored) {}
     }
 
@@ -561,19 +605,41 @@ public class OverlayService extends Service {
 
     private void showGlobalButtonForSession(RecordingSession session) {
         if (sessionIdToGlobalButton.containsKey(session.id)) return;
+        android.widget.FrameLayout container = new android.widget.FrameLayout(this);
         android.widget.TextView btn = new android.widget.TextView(this);
         btn.setText(session.title == null ? ("记录" + session.id) : session.title);
         btn.setTextColor(android.graphics.Color.parseColor("#102A56"));
         btn.setPadding(dp(12), dp(8), dp(12), dp(8));
         btn.setBackgroundResource(R.drawable.bg_global_button_outline);
-        btn.setOnClickListener(new View.OnClickListener() {
+        android.widget.FrameLayout.LayoutParams blp2 = new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp2.gravity = Gravity.CENTER;
+        container.addView(btn, blp2);
+
+        android.widget.ProgressBar spinner = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        spinner.setIndeterminate(true);
+        android.widget.FrameLayout.LayoutParams slp = new android.widget.FrameLayout.LayoutParams(dp(16), dp(16));
+        slp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        slp.rightMargin = dp(8);
+        container.addView(spinner, slp);
+        spinner.setVisibility(isPlaybackRunning ? View.VISIBLE : View.GONE);
+        container.setTag(spinner);
+        container.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                android.util.Log.d(TAG, "GlobalButton clicked id=" + session.id + ", isPlaybackRunning=" + isPlaybackRunning);
+                if (isPlaybackRunning) {
+                    pendingSessionId = session.id;
+                    android.util.Log.d(TAG, "Queue pending session id=" + pendingSessionId);
+                    return;
+                }
                 playSession(session);
             }
         });
+        // 初始使能状态跟随播放状态
+        btn.setEnabled(!isPlaybackRunning);
+        btn.setAlpha(isPlaybackRunning ? 0.6f : 1f);
         if (isGlobalButtonsEditMode) {
-            btn.setOnTouchListener(new View.OnTouchListener() {
+            container.setOnTouchListener(new View.OnTouchListener() {
                 int downRawX, downRawY, startX, startY;
                 @Override
                 public boolean onTouch(View v, MotionEvent event) {
@@ -588,7 +654,7 @@ public class OverlayService extends Service {
                             int dx = (int) event.getRawX() - downRawX;
                             int dy = (int) event.getRawY() - downRawY;
                             lp.x = startX + dx; lp.y = startY + dy;
-                            windowManager.updateViewLayout(btn, lp);
+                            windowManager.updateViewLayout(container, lp);
                             return true;
                         case MotionEvent.ACTION_UP:
                         case MotionEvent.ACTION_CANCEL:
@@ -599,7 +665,7 @@ public class OverlayService extends Service {
                 }
             });
         } else {
-            btn.setOnTouchListener(null);
+            container.setOnTouchListener(null);
         }
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -619,9 +685,26 @@ public class OverlayService extends Service {
             lp.x = lastIconX + dp(80);
             lp.y = lastIconY + dp(80);
         }
-        windowManager.addView(btn, lp);
-        sessionIdToGlobalButton.put(session.id, btn);
+        android.util.Log.d(TAG, "showGlobalButtonForSession id=" + session.id + ", x=" + lp.x + ", y=" + lp.y);
+        windowManager.addView(container, lp);
+        container.setEnabled(!isPlaybackRunning);
+        container.setAlpha(isPlaybackRunning ? 0.6f : 1f);
+        sessionIdToGlobalButton.put(session.id, container);
         sessionIdToLp.put(session.id, lp);
+    }
+
+    private void updateGlobalButtonsEnabled(boolean enabled) {
+        for (java.util.Map.Entry<Long, View> e : sessionIdToGlobalButton.entrySet()) {
+            View container = e.getValue();
+            if (container != null) {
+                container.setEnabled(enabled);
+                container.setAlpha(enabled ? 1f : 0.6f);
+                Object tag = container.getTag();
+                if (tag instanceof android.widget.ProgressBar) {
+                    ((android.widget.ProgressBar) tag).setVisibility(enabled ? View.GONE : View.VISIBLE);
+                }
+            }
+        }
     }
 
     private void removeGlobalButtonForSession(long sessionId) {
@@ -699,14 +782,14 @@ public class OverlayService extends Service {
 
     private void playSession(RecordingSession s) {
         if (s == null || s.points == null || s.points.isEmpty()) return;
+        android.util.Log.d(TAG, "playSession id=" + s.id + ", points=" + s.points.size());
         android.content.Intent i = new android.content.Intent(OverlayService.this, AutoClickService.class);
         i.setAction("ACTION_PLAY_SESSION");
         i.putExtra("sessionId", s.id);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            androidx.core.content.ContextCompat.startForegroundService(OverlayService.this, i);
-        } else {
+        try {
+            // AccessibilityService 不需要（也不应该）以前台服务方式启动
             startService(i);
-        }
+        } catch (Throwable ignored) {}
     }
 
     private void collapseMenu() {
