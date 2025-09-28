@@ -261,12 +261,21 @@ public class MainActivity extends AppCompatActivity {
                                 if (!t.isEmpty()) {
                                     repository.updateSessionTitle(s.id, t);
                                     refreshPointsAndSessions();
+                                    try {
+                                        android.content.Intent updated = new android.content.Intent("com.xy.autoclick.SESSIONS_UPDATED");
+                                        updated.setPackage(getPackageName());
+                                        sendBroadcast(updated);
+                                    } catch (Throwable ignored) {}
                                 }
                             }
                         })
                         .setNegativeButton("取消", null)
                         ;
                 builderRename.show();
+            }
+            @Override
+            public void onSettings(com.xy.autoclick.model.RecordingSession s) {
+                showSessionStyleDialog(s);
             }
         });
 
@@ -300,6 +309,79 @@ public class MainActivity extends AppCompatActivity {
                 stopRecord();
             }
         });
+    }
+
+    private void showSessionStyleDialog(final com.xy.autoclick.model.RecordingSession s) {
+        View v = getLayoutInflater().inflate(R.layout.dialog_session_style, null, false);
+        final android.widget.TextView tvTitle = v.findViewById(R.id.tv_title);
+        final com.google.android.material.slider.Slider slAlpha = v.findViewById(R.id.sl_alpha);
+        final com.google.android.material.slider.Slider slSize = v.findViewById(R.id.sl_size);
+        final com.google.android.material.chip.ChipGroup cgShape = v.findViewById(R.id.cg_shape);
+        final com.google.android.material.textfield.TextInputEditText etStroke = v.findViewById(R.id.et_stroke_color);
+        final com.google.android.material.slider.Slider slTextSize = v.findViewById(R.id.sl_text_size);
+        final com.google.android.material.textfield.TextInputEditText etTextColor = v.findViewById(R.id.et_text_color);
+        final com.google.android.material.slider.Slider slStrokeWidth = v.findViewById(R.id.sl_stroke_width);
+        final com.google.android.material.materialswitch.MaterialSwitch swVisible = v.findViewById(R.id.sw_visible);
+
+        final android.content.SharedPreferences sp = getSharedPreferences("session_style", MODE_PRIVATE);
+        String key = String.valueOf(s.id);
+        float alpha = sp.getFloat(key + "_alpha", 1f);
+        float size = sp.getFloat(key + "_size", 1f);
+        int shape = sp.getInt(key + "_shape", 0);
+        String stroke = sp.getString(key + "_stroke", "#2E7DFF");
+        float textSp = sp.getFloat(key + "_textsp", 14f);
+        String textColor = sp.getString(key + "_textcolor", "#102A56");
+        float strokeWidth = sp.getFloat(key + "_strokew", 2f);
+        boolean visible = sp.getBoolean(key + "_visible", true);
+        if (tvTitle != null) tvTitle.setText(s.title == null || s.title.trim().isEmpty() ? ("自定义启动图标 · " + s.id) : s.title.trim());
+        if (slAlpha != null) slAlpha.setValue(alpha * 100f);
+        if (slSize != null) slSize.setValue(size * 100f);
+        if (cgShape != null) {
+            int idx = Math.max(0, Math.min(cgShape.getChildCount() - 1, shape));
+            ((com.google.android.material.chip.Chip) cgShape.getChildAt(idx)).setChecked(true);
+        }
+        if (etStroke != null) etStroke.setText(stroke);
+        if (slTextSize != null) slTextSize.setValue(textSp);
+        if (etTextColor != null) etTextColor.setText(textColor);
+        if (slStrokeWidth != null) slStrokeWidth.setValue(strokeWidth);
+        if (swVisible != null) swVisible.setChecked(visible);
+
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setView(v)
+                .setBackground(androidx.core.content.ContextCompat.getDrawable(this, R.drawable.bg_dialog_surface))
+                .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface dialog, int which) {
+                        float a = (slAlpha == null) ? 100f : slAlpha.getValue();
+                        float sz = (slSize == null) ? 100f : slSize.getValue();
+                        int sh = 0;
+                        if (cgShape != null) {
+                            int checkedId = cgShape.getCheckedChipId();
+                            for (int i = 0; i < cgShape.getChildCount(); i++) {
+                                if (cgShape.getChildAt(i).getId() == checkedId) { sh = i; break; }
+                            }
+                        }
+                        String col = (etStroke == null || etStroke.getText() == null) ? "#2E7DFF" : etStroke.getText().toString().trim();
+                        float tSp = (slTextSize == null) ? 14f : slTextSize.getValue();
+                        String tCol = (etTextColor == null || etTextColor.getText() == null) ? "#102A56" : etTextColor.getText().toString().trim();
+                        sp.edit()
+                                .putFloat(key + "_alpha", Math.max(0f, Math.min(1f, a / 100f)))
+                                .putFloat(key + "_size", Math.max(0.5f, Math.min(2f, sz / 100f)))
+                                .putInt(key + "_shape", sh)
+                                .putString(key + "_stroke", col)
+                                .putFloat(key + "_textsp", Math.max(10f, Math.min(28f, tSp)))
+                                .putString(key + "_textcolor", tCol)
+                                .putFloat(key + "_strokew", slStrokeWidth == null ? 2f : Math.max(0f, Math.min(8f, slStrokeWidth.getValue())))
+                                .putBoolean(key + "_visible", swVisible != null && swVisible.isChecked())
+                                .apply();
+                        // 通知覆盖层刷新样式
+                        android.content.Intent i = new android.content.Intent("com.xy.autoclick.SESSION_STYLE_UPDATED");
+                        i.setPackage(getPackageName());
+                        i.putExtra("sessionId", s.id);
+                        sendBroadcast(i);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     @Override

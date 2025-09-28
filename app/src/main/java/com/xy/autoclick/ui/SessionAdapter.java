@@ -25,6 +25,7 @@ public class SessionAdapter extends RecyclerView.Adapter<SessionAdapter.VH> {
         void onEdit(RecordingSession s);
         void onDelete(RecordingSession s);
         void onRename(RecordingSession s);
+        void onSettings(RecordingSession s);
     }
     private OnSessionClickListener onSessionClickListener;
     private int selected = RecyclerView.NO_POSITION;
@@ -90,6 +91,12 @@ public class SessionAdapter extends RecyclerView.Adapter<SessionAdapter.VH> {
                 if (onSessionClickListener != null) onSessionClickListener.onDelete(s);
             }
         });
+        holder.btnSettings.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (onSessionClickListener != null) onSessionClickListener.onSettings(s);
+            }
+        });
         holder.tvTitle.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -108,12 +115,14 @@ public class SessionAdapter extends RecyclerView.Adapter<SessionAdapter.VH> {
         TextView tvTime;
         View btnEdit;
         View btnDelete;
+        View btnSettings;
         VH(@NonNull View itemView) {
             super(itemView);
             tvTitle = itemView.findViewById(R.id.tv_session_title);
             tvTime = itemView.findViewById(R.id.tv_session_time);
             btnEdit = itemView.findViewById(R.id.btn_edit);
             btnDelete = itemView.findViewById(R.id.btn_delete);
+            btnSettings = itemView.findViewById(R.id.btn_settings);
         }
     }
 }

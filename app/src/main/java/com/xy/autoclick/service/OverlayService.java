@@ -581,6 +581,13 @@ public class OverlayService extends Service {
             android.util.Log.d(TAG, "expandMenu: sessions size=" + (sessions == null ? -1 : sessions.size()));
             LayoutInflater inflater = LayoutInflater.from(this);
             for (RecordingSession s : sessions) {
+                // 读取可见性设置，默认 true
+                boolean visible = true;
+                try {
+                    android.content.SharedPreferences sp = getSharedPreferences("session_style", MODE_PRIVATE);
+                    visible = sp.getBoolean(String.valueOf(s.id) + "_visible", true);
+                } catch (Throwable ignored) {}
+                if (!visible) continue;
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -650,12 +657,40 @@ public class OverlayService extends Service {
                                 if (s.id == sid) { playSession(s); break; }
                             }
                         }
+                    } else if ("com.xy.autoclick.SESSION_STYLE_UPDATED".equals(act)) {
+                        long sid = intent.getLongExtra("sessionId", -1L);
+                        if (sid > 0) {
+                            // 重新应用样式到该会话的全局按钮
+                            View container = sessionIdToGlobalButton.get(sid);
+                            if (container instanceof android.widget.FrameLayout) {
+                                applyButtonStyle((android.widget.FrameLayout) container, sid);
+                            }
+                        }
+                    } else if ("com.xy.autoclick.SESSIONS_UPDATED".equals(act)) {
+                        // 标题有更新时，同步全局按钮文字
+                        java.util.List<RecordingSession> sessions = repository.loadSessions();
+                        for (RecordingSession s : sessions) {
+                            View container = sessionIdToGlobalButton.get(s.id);
+                            if (container instanceof android.widget.FrameLayout) {
+                                android.widget.TextView btn = null;
+                                for (int i = 0; i < ((android.widget.FrameLayout) container).getChildCount(); i++) {
+                                    View child = ((android.widget.FrameLayout) container).getChildAt(i);
+                                    if (child instanceof android.widget.TextView) { btn = (android.widget.TextView) child; break; }
+                                }
+                                if (btn != null) {
+                                    String title = (s.title == null || s.title.trim().isEmpty()) ? ("记录" + s.id) : s.title.trim();
+                                    btn.setText(title);
+                                }
+                            }
+                        }
                     }
                 }
             };
             android.content.IntentFilter f = new android.content.IntentFilter();
             f.addAction("com.xy.autoclick.PLAYBACK_STARTED");
             f.addAction("com.xy.autoclick.PLAYBACK_FINISHED");
+            f.addAction("com.xy.autoclick.SESSION_STYLE_UPDATED");
+            f.addAction("com.xy.autoclick.SESSIONS_UPDATED");
             registerReceiver(playbackStateReceiver, f, android.content.Context.RECEIVER_NOT_EXPORTED);
         }
     }
@@ -743,19 +778,13 @@ public class OverlayService extends Service {
         btn.setText(session.title == null ? ("记录" + session.id) : session.title);
         btn.setTextColor(android.graphics.Color.parseColor("#102A56"));
         btn.setPadding(dp(12), dp(8), dp(12), dp(8));
-        btn.setBackgroundResource(R.drawable.bg_global_button_outline);
+        // 避免与样式应用的描边重复，这里不设置默认描边背景
+        btn.setBackground(null);
         android.widget.FrameLayout.LayoutParams blp2 = new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         blp2.gravity = Gravity.CENTER;
         container.addView(btn, blp2);
 
-        android.widget.ProgressBar spinner = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
-        spinner.setIndeterminate(true);
-        android.widget.FrameLayout.LayoutParams slp = new android.widget.FrameLayout.LayoutParams(dp(16), dp(16));
-        slp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
-        slp.rightMargin = dp(8);
-        container.addView(spinner, slp);
-        spinner.setVisibility(isPlaybackRunning ? View.VISIBLE : View.GONE);
-        container.setTag(spinner);
+        // 不再添加旋转进度条，避免点击后出现转圈动画
         // 点击播放；长按切换“仅桌面执行”开关
         container.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -831,10 +860,106 @@ public class OverlayService extends Service {
         }
         android.util.Log.d(TAG, "showGlobalButtonForSession id=" + session.id + ", x=" + lp.x + ", y=" + lp.y);
         windowManager.addView(container, lp);
+        applyButtonStyle(container, session.id);
         container.setEnabled(!isPlaybackRunning);
         container.setAlpha(isPlaybackRunning ? 0.6f : 1f);
         sessionIdToGlobalButton.put(session.id, container);
         sessionIdToLp.put(session.id, lp);
+    }
+
+    private void applyButtonStyle(android.widget.FrameLayout container, long sessionId) {
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("session_style", MODE_PRIVATE);
+            String key = String.valueOf(sessionId);
+            float alpha = sp.getFloat(key + "_alpha", 1f);
+            float size = sp.getFloat(key + "_size", 1f);
+            int shape = sp.getInt(key + "_shape", 0);
+            String stroke = sp.getString(key + "_stroke", "#2E7DFF");
+            float textSp = sp.getFloat(key + "_textsp", 14f);
+            String textColor = sp.getString(key + "_textcolor", "#102A56");
+            float strokeW = sp.getFloat(key + "_strokew", 2f);
+            // 找到按钮文本视图
+            android.widget.TextView btn = null;
+            for (int i = 0; i < container.getChildCount(); i++) {
+                if (container.getChildAt(i) instanceof android.widget.TextView) {
+                    btn = (android.widget.TextView) container.getChildAt(i);
+                    break;
+                }
+            }
+            if (btn != null) {
+                btn.setAlpha(alpha);
+                btn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, textSp);
+                btn.setSingleLine(true);
+                btn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                btn.setGravity(Gravity.CENTER);
+                try { btn.setTextColor(android.graphics.Color.parseColor(textColor)); } catch (Throwable ignored) {}
+
+                int baseSquare = (int) (dp(48) * size);
+                int basePillHeight = (int) (dp(36) * size);
+                int padH = (int) (dp(8) * size);
+                int padV = (int) (dp(6) * size);
+
+                int strokeColor;
+                try { strokeColor = android.graphics.Color.parseColor(stroke); } catch (Throwable t) { strokeColor = android.graphics.Color.parseColor("#2E7DFF"); }
+                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+                int fillColor = android.graphics.Color.TRANSPARENT;
+                bg.setColor(fillColor);
+                int strokePx = (int) (strokeW * getResources().getDisplayMetrics().density + 0.5f);
+                // 透明度同时作用于描边
+                int alpha255 = (int) Math.round(255 * Math.max(0f, Math.min(1f, alpha)));
+                int strokeColorWithAlpha = (strokeColor & 0x00FFFFFF) | (alpha255 << 24);
+                bg.setStroke(Math.max(0, strokePx), strokeColorWithAlpha);
+
+                // 调整窗口大小，保证正圆/正方
+                WindowManager.LayoutParams wlp = sessionIdToLp.get(sessionId);
+                if (wlp == null) wlp = (WindowManager.LayoutParams) container.getLayoutParams();
+
+                if (shape == 0) {
+                    // 圆形：容器为正方，圆角为一半
+                    bg.setCornerRadius(baseSquare / 2f);
+                    container.setBackground(bg);
+                    android.widget.FrameLayout.LayoutParams blp = new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT);
+                    blp.gravity = Gravity.CENTER;
+                    btn.setLayoutParams(blp);
+                    btn.setPadding(padH, padV, padH, padV);
+                    if (wlp != null) {
+                        wlp.width = baseSquare;
+                        wlp.height = baseSquare;
+                        windowManager.updateViewLayout(container, wlp);
+                        sessionIdToLp.put(sessionId, wlp);
+                    }
+                } else if (shape == 1) {
+                    // 方形：容器为正方，圆角为0
+                    bg.setCornerRadius(0f);
+                    container.setBackground(bg);
+                    android.widget.FrameLayout.LayoutParams blp = new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT);
+                    blp.gravity = Gravity.CENTER;
+                    btn.setLayoutParams(blp);
+                    btn.setPadding(padH, padV, padH, padV);
+                    if (wlp != null) {
+                        wlp.width = baseSquare;
+                        wlp.height = baseSquare;
+                        windowManager.updateViewLayout(container, wlp);
+                        sessionIdToLp.put(sessionId, wlp);
+                    }
+                } else {
+                    // 胶囊：固定高度，自适应宽度
+                    float radius = basePillHeight / 2f;
+                    bg.setCornerRadius(radius);
+                    container.setBackground(bg);
+                    android.widget.FrameLayout.LayoutParams blp = new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, basePillHeight);
+                    blp.gravity = Gravity.CENTER;
+                    btn.setLayoutParams(blp);
+                    btn.setPadding(padH * 2, padV, padH * 2, padV);
+                    if (wlp != null) {
+                        wlp.width = WindowManager.LayoutParams.WRAP_CONTENT;
+                        wlp.height = basePillHeight;
+                        windowManager.updateViewLayout(container, wlp);
+                        sessionIdToLp.put(sessionId, wlp);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void updateGlobalButtonsEnabled(boolean enabled) {
@@ -843,10 +968,6 @@ public class OverlayService extends Service {
             if (container != null) {
                 container.setEnabled(enabled);
                 container.setAlpha(enabled ? 1f : 0.6f);
-                Object tag = container.getTag();
-                if (tag instanceof android.widget.ProgressBar) {
-                    ((android.widget.ProgressBar) tag).setVisibility(enabled ? View.GONE : View.VISIBLE);
-                }
             }
         }
     }
