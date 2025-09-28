@@ -46,6 +46,7 @@ public class MainActivity extends AppCompatActivity {
     private Chip chipOverlay;
     private ExtendedFloatingActionButton fabStart; // deprecated in layout; kept if referenced elsewhere
     private android.content.BroadcastReceiver sessionsUpdatedReceiver;
+    private android.content.BroadcastReceiver renameRequestReceiver;
 	private android.widget.EditText delayEditView;
 	private ViewGroup delayEditParent;
 	private int delayEditIndex = -1;
@@ -103,6 +104,35 @@ public class MainActivity extends AppCompatActivity {
         sessionAdapter = new SessionAdapter();
         rvSessions.setLayoutManager(new LinearLayoutManager(this));
         rvSessions.setAdapter(sessionAdapter);
+        // 左滑删除，右滑重命名
+        new androidx.recyclerview.widget.ItemTouchHelper(new androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(0,
+                androidx.recyclerview.widget.ItemTouchHelper.LEFT | androidx.recyclerview.widget.ItemTouchHelper.RIGHT) {
+            @Override
+            public boolean onMove(androidx.recyclerview.widget.RecyclerView recyclerView, androidx.recyclerview.widget.RecyclerView.ViewHolder viewHolder, androidx.recyclerview.widget.RecyclerView.ViewHolder target) {
+                return false;
+            }
+            @Override
+            public void onSwiped(androidx.recyclerview.widget.RecyclerView.ViewHolder viewHolder, int direction) {
+                int pos = viewHolder.getBindingAdapterPosition();
+                com.xy.autoclick.model.RecordingSession s = sessionAdapter.getItemAt(pos);
+                if (s == null) return;
+                if (direction == androidx.recyclerview.widget.ItemTouchHelper.LEFT) {
+                    // 直接删除
+                    repository.deleteSession(s.id);
+                    if (selectedSession != null && selectedSession.id == s.id) {
+                        selectedSession = null;
+                        repository.saveSelectedSessionId(-1L);
+                        repository.saveSelectedPointIndex(-1);
+                    }
+                    refreshPointsAndSessions();
+                } else if (direction == androidx.recyclerview.widget.ItemTouchHelper.RIGHT) {
+                    // 触发重命名
+                    showRenameDialogForSessionId(s.id);
+                    // 复位已滑动项
+                    sessionAdapter.notifyItemChanged(pos);
+                }
+            }
+        }).attachToRecyclerView(rvSessions);
         sessionAdapter.setOnSessionClickListener(new SessionAdapter.OnSessionClickListener() {
             @Override
             public void onClick(com.xy.autoclick.model.RecordingSession s) {
@@ -257,6 +287,24 @@ public class MainActivity extends AppCompatActivity {
                     android.content.Context.RECEIVER_NOT_EXPORTED
             );
         }
+        // 注册：录制结束后请求重命名
+        if (renameRequestReceiver == null) {
+            renameRequestReceiver = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(android.content.Context context, android.content.Intent intent) {
+                    if (intent != null && "com.xy.autoclick.REQUEST_RENAME".equals(intent.getAction())) {
+                        android.util.Log.d("MainActivity", "REQUEST_RENAME received in Activity");
+                        long sid = intent.getLongExtra("sessionId", -1L);
+                        if (sid > 0) showRenameDialogForSessionId(sid);
+                    }
+                }
+            };
+            registerReceiver(
+                    renameRequestReceiver,
+                    new android.content.IntentFilter("com.xy.autoclick.REQUEST_RENAME"),
+                    android.content.Context.RECEIVER_NOT_EXPORTED
+            );
+        }
     }
 
     @Override
@@ -266,6 +314,44 @@ public class MainActivity extends AppCompatActivity {
             unregisterReceiver(sessionsUpdatedReceiver);
             sessionsUpdatedReceiver = null;
         }
+        if (renameRequestReceiver != null) {
+            unregisterReceiver(renameRequestReceiver);
+            renameRequestReceiver = null;
+        }
+    }
+
+    private void showRenameDialogForSessionId(long sessionId) {
+        java.util.List<com.xy.autoclick.model.RecordingSession> sessions = repository.loadSessions();
+        com.xy.autoclick.model.RecordingSession target = null;
+        for (com.xy.autoclick.model.RecordingSession s : sessions) {
+            if (s.id == sessionId) { target = s; break; }
+        }
+        final com.xy.autoclick.model.RecordingSession s = target;
+        if (s == null) return;
+        View renameView = getLayoutInflater().inflate(R.layout.dialog_rename, null, false);
+        final com.google.android.material.textfield.TextInputEditText input = renameView.findViewById(R.id.et_name);
+        if (s.title != null && !s.title.trim().isEmpty()) {
+            input.setText(s.title.trim());
+            if (input.getText() != null) {
+                input.getText().length();
+                input.setSelection(input.getText().length());
+            }
+        }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder builderRename = new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
+                .setView(renameView)
+                .setBackground(androidx.core.content.ContextCompat.getDrawable(MainActivity.this, R.drawable.bg_dialog_surface))
+                .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        String t = input.getText() == null ? "" : input.getText().toString().trim();
+                        if (!t.isEmpty()) {
+                            repository.updateSessionTitle(s.id, t);
+                            refreshPointsAndSessions();
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null);
+        builderRename.show();
     }
 
     private void refreshPointsAndSessions() {

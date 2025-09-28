@@ -69,6 +69,15 @@ public class OverlayService extends Service {
     private int ignoreTouchCenterX = Integer.MIN_VALUE;
     private int ignoreTouchCenterY = Integer.MIN_VALUE;
     private int ignoreTouchRadiusPx = 0;
+    // 主线程定时器：用于在注入结束后恢复触摸层可触摸
+    private android.os.Handler mainHandler;
+    // 记录本次注入使用的按下坐标（在 ACTION_UP 时发起注入）
+    private int lastDownXForInject = Integer.MIN_VALUE;
+    private int lastDownYForInject = Integer.MIN_VALUE;
+    // 设置项：注入前等待毫秒（0-100）
+    private int injectDelayMs = 60;
+    // TAP 完成广播接收器
+    private android.content.BroadcastReceiver tapCompletedReceiver;
 
     @Override
     public void onCreate() {
@@ -77,6 +86,28 @@ public class OverlayService extends Service {
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         repository = new PointRepository(this);
         overlayPrefs = getSharedPreferences("overlay_prefs", MODE_PRIVATE);
+        mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        // 默认忽略半径
+        try { ignoreTouchRadiusPx = dp(36); } catch (Throwable ignored) {}
+        // 读取可调延时
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("settings", MODE_PRIVATE);
+            injectDelayMs = Math.min(100, Math.max(0, sp.getInt("record_inject_delay_ms", 60)));
+        } catch (Throwable ignored) {}
+        // 注册 TAP_COMPLETED，收到后立即恢复触摸层
+        if (tapCompletedReceiver == null) {
+            tapCompletedReceiver = new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(android.content.Context context, android.content.Intent intent) {
+                    if (intent != null && "com.xy.autoclick.TAP_COMPLETED".equals(intent.getAction())) {
+                        setTouchLayerTouchable(true);
+                    }
+                }
+            };
+            try {
+                registerReceiver(tapCompletedReceiver, new android.content.IntentFilter("com.xy.autoclick.TAP_COMPLETED"), android.content.Context.RECEIVER_NOT_EXPORTED);
+            } catch (Throwable ignored) {}
+        }
     }
 
     @Nullable
@@ -121,6 +152,10 @@ public class OverlayService extends Service {
         if (playbackStateReceiver != null) {
             try { unregisterReceiver(playbackStateReceiver); } catch (Throwable ignored) {}
             playbackStateReceiver = null;
+        }
+        if (tapCompletedReceiver != null) {
+            try { unregisterReceiver(tapCompletedReceiver); } catch (Throwable ignored) {}
+            tapCompletedReceiver = null;
         }
     }
 
@@ -176,12 +211,29 @@ public class OverlayService extends Service {
                 }
             }
         };
-        touchLayer.setBackgroundColor(Color.parseColor("#22000000"));
+        // 根据设置决定是否显示阴影
+        try {
+            android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
+            boolean shadow = p.getBoolean("record_shadow_enabled", true);
+            touchLayer.setBackgroundColor(shadow ? Color.parseColor("#22000000") : Color.TRANSPARENT);
+        } catch (Throwable ignored) {
+            touchLayer.setBackgroundColor(Color.parseColor("#22000000"));
+        }
         touchLayer.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 int x = (int) event.getX();
                 int y = (int) event.getY();
+                // 若处于注入保护窗口内且接近最近一次注入点，则直接吞掉，避免回流
+                long nowCheck = android.os.SystemClock.uptimeMillis();
+                if (nowCheck < ignoreTouchUntilMs && ignoreTouchRadiusPx > 0 &&
+                        ignoreTouchCenterX != Integer.MIN_VALUE && ignoreTouchCenterY != Integer.MIN_VALUE) {
+                    int dx_ = x - ignoreTouchCenterX;
+                    int dy_ = y - ignoreTouchCenterY;
+                    if ((long) dx_ * dx_ + (long) dy_ * dy_ <= (long) ignoreTouchRadiusPx * ignoreTouchRadiusPx) {
+                        return true;
+                    }
+                }
                 if (isEditMode) {
                     switch (event.getAction()) {
                         case MotionEvent.ACTION_DOWN: {
@@ -205,29 +257,67 @@ public class OverlayService extends Service {
                     }
                     return false;
                 } else {
-                    if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                        long now = SystemClock.uptimeMillis();
-                        int size = tempRecords.size();
-                        if (size > 0 && lastPointTimestampMs > 0) {
-                            PointRecord prev = tempRecords.get(size - 1);
-                            prev.delayMs = Math.max(0, now - lastPointTimestampMs);
-                        }
-                        tempRecords.add(new PointRecord(System.currentTimeMillis(), x, y, 0));
-                        lastPointTimestampMs = now;
-                        touchLayer.invalidate();
-                        // 录制时同步触发一次模拟点击与涟漪动画（通过辅助服务注入）
-                        try {
-                            android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
-                            boolean enabled = p.getBoolean("record_inject_enabled", true);
-                            if (enabled) {
-                                android.content.Intent tap = new android.content.Intent(OverlayService.this, AutoClickService.class);
-                                tap.setAction("ACTION_TAP_AT");
-                                tap.putExtra("x", x);
-                                tap.putExtra("y", y);
-                                startService(tap);
+                    switch (event.getAction()) {
+                        case MotionEvent.ACTION_DOWN: {
+                            long now = SystemClock.uptimeMillis();
+                            int size = tempRecords.size();
+                            if (size > 0 && lastPointTimestampMs > 0) {
+                                PointRecord prev = tempRecords.get(size - 1);
+                                prev.delayMs = Math.max(0, now - lastPointTimestampMs);
                             }
-                        } catch (Throwable ignored) {}
-                        return true;
+                            tempRecords.add(new PointRecord(System.currentTimeMillis(), x, y, 0));
+                            lastPointTimestampMs = now;
+                            touchLayer.invalidate();
+                            // 记录本次按下坐标，等到 ACTION_UP 再注入
+                            lastDownXForInject = x;
+                            lastDownYForInject = y;
+                            return true;
+                        }
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL: {
+                            try {
+                                android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
+                                boolean enabled = p.getBoolean("record_inject_enabled", true);
+                                if (enabled && lastDownXForInject != Integer.MIN_VALUE && lastDownYForInject != Integer.MIN_VALUE) {
+                                    // 先让触摸层暂时不可触摸，再稍作延时注入，确保系统完成抬手与窗口标志更新
+                                    setTouchLayerTouchable(false);
+                                    final int tx = lastDownXForInject;
+                                    final int ty = lastDownYForInject;
+                                    ignoreTouchCenterX = tx;
+                                    ignoreTouchCenterY = ty;
+                                    long nowUp = android.os.SystemClock.uptimeMillis();
+                                    // 50ms 注入 + 额外缓冲 => 250ms 忽略窗口
+                                    ignoreTouchUntilMs = nowUp + 250;
+                                    if (mainHandler != null) {
+                                        // 等待窗口 flag 生效，按设置延时后注入
+                                        final int delay = Math.min(100, Math.max(0, injectDelayMs));
+                                        mainHandler.postDelayed(new java.lang.Runnable() {
+                                            @Override
+                                            public void run() {
+                                                try {
+                                                    android.content.Intent tap = new android.content.Intent(OverlayService.this, AutoClickService.class);
+                                                    tap.setAction("ACTION_TAP_AT");
+                                                    tap.putExtra("x", tx);
+                                                    tap.putExtra("y", ty);
+                                                    startService(tap);
+                                                } catch (Throwable ignored) {}
+                                            }
+                                        }, delay);
+                                        // 兜底：若未收到完成广播，定时恢复
+                                        mainHandler.postDelayed(new java.lang.Runnable() {
+                                            @Override
+                                            public void run() {
+                                                setTouchLayerTouchable(true);
+                                            }
+                                        }, 220);
+                                    }
+                                }
+                            } catch (Throwable ignored) {}
+                            // 清理
+                            lastDownXForInject = Integer.MIN_VALUE;
+                            lastDownYForInject = Integer.MIN_VALUE;
+                            return true;
+                        }
                     }
                     return false;
                 }
@@ -253,6 +343,22 @@ public class OverlayService extends Service {
             touchLayer = null;
             tempRecords.clear();
         }
+    }
+
+    // 切换触摸层是否可触摸，避免录制时注入事件被回流捕获
+    private void setTouchLayerTouchable(boolean touchable) {
+        if (touchLayer == null || windowManager == null) return;
+        try {
+            WindowManager.LayoutParams lp = (WindowManager.LayoutParams) touchLayer.getLayoutParams();
+            if (lp == null) return;
+            int before = lp.flags;
+            if (touchable) {
+                lp.flags = (before & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+            } else {
+                lp.flags = (before | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+            }
+            windowManager.updateViewLayout(touchLayer, lp);
+        } catch (Throwable ignored) {}
     }
 
     private void showFloatingIcon() {
@@ -897,10 +1003,23 @@ public class OverlayService extends Service {
                 PointRecord last = tempRecords.get(tempRecords.size() - 1);
                 last.delayMs = Math.max(0, now - lastPointTimestampMs);
             }
-            repository.saveSession(new java.util.ArrayList<>(tempRecords));
+            java.util.ArrayList<PointRecord> copy = new java.util.ArrayList<>(tempRecords);
+            long newId = repository.saveSessionReturnId(copy);
+            android.util.Log.d(TAG, "handleStopRecord saved session id=" + newId + ", points=" + copy.size());
+            // 是否在记录后弹出命名对话框
+            boolean showName = true;
+            try {
+                android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
+                showName = p.getBoolean("name_after_record_enabled", true);
+            } catch (Throwable ignored) {}
+            if (showName) {
+                // 在悬浮层弹出命名对话框，可在任意界面显示
+                showNamePrompt(newId);
+            }
             tempRecords.clear();
             Toast.makeText(this, R.string.recorded_points_title, Toast.LENGTH_SHORT).show();
             // 通知界面刷新记录列表
+            android.util.Log.d(TAG, "handleStopRecord broadcast SESSIONS_UPDATED");
             Intent updated = new Intent("com.xy.autoclick.SESSIONS_UPDATED");
             updated.setPackage(getPackageName());
             sendBroadcast(updated);
@@ -909,6 +1028,139 @@ public class OverlayService extends Service {
         lastPointTimestampMs = -1L;
         detachFinishButton();
         detachSaveEditButton();
+    }
+
+    // 显示记录命名浮层（复用重命名样式）
+    private void showNamePrompt(final long sessionId) {
+        try {
+            // 若缺少悬浮窗权限，则直接回退到 Activity 里弹系统对话框
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                try {
+                    boolean canOverlay = android.provider.Settings.canDrawOverlays(this);
+                    android.util.Log.d(TAG, "showNamePrompt canDrawOverlays=" + canOverlay + ", sessionId=" + sessionId);
+                    if (!canOverlay) {
+                        android.util.Log.w(TAG, "showNamePrompt fallback: no overlay permission -> broadcast REQUEST_RENAME");
+                        android.content.Intent req = new android.content.Intent("com.xy.autoclick.REQUEST_RENAME");
+                        req.setPackage(getPackageName());
+                        req.putExtra("sessionId", sessionId);
+                        sendBroadcast(req);
+                        return;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            // 使用应用主题 + MaterialAlertDialog 覆盖，外观与主界面重命名对话框一致
+            final android.content.Context themedCtx = new android.view.ContextThemeWrapper(this, R.style.Theme_AutoClick);
+            final android.content.Context dialogCtx = new android.view.ContextThemeWrapper(themedCtx, com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog);
+            final android.view.LayoutInflater inflater = android.view.LayoutInflater.from(dialogCtx);
+            final android.view.View content = inflater.inflate(R.layout.dialog_name_overlay, null, false);
+            android.widget.TextView tvTitle = content.findViewById(R.id.tv_title);
+            com.google.android.material.textfield.TextInputEditText etName = content.findViewById(R.id.et_name);
+            android.widget.TextView tvHint = content.findViewById(R.id.tv_hint);
+            if (tvTitle != null) tvTitle.setText("请命名");
+            if (tvHint != null) tvHint.setText("用于区分记录，便于查找");
+
+            // 容器
+            android.widget.LinearLayout container = new android.widget.LinearLayout(dialogCtx);
+            container.setOrientation(android.widget.LinearLayout.VERTICAL);
+            // 外层容器不再设置背景与额外内边距，避免出现双层边框
+            container.setClickable(true);
+            container.setFocusable(true);
+            container.setFocusableInTouchMode(true);
+            // 与 MaterialAlertDialog 一致：不强制容器宽度；为内容设置最小宽度 320dp
+            try { content.setMinimumWidth(dp(320)); } catch (Throwable ignored) {}
+            container.addView(content, new android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+            ));
+            final android.view.View actions = content.findViewById(R.id.actions);
+            final com.google.android.material.button.MaterialButton btnCancel = content.findViewById(R.id.btn_cancel);
+            final com.google.android.material.button.MaterialButton btnOk = content.findViewById(R.id.btn_ok);
+
+            int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    : WindowManager.LayoutParams.TYPE_PHONE;
+            android.util.Log.d(TAG, "showNamePrompt window type=" + type);
+            final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    type,
+                    // 可输入、可聚焦，不拦截外部点击；允许弹出输入法
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
+                    PixelFormat.TRANSLUCENT
+            );
+            lp.gravity = Gravity.CENTER;
+            lp.softInputMode = android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE;
+            lp.dimAmount = 0.25f;
+            lp.flags |= WindowManager.LayoutParams.FLAG_DIM_BEHIND;
+
+            try {
+                android.util.Log.d(TAG, "showNamePrompt addView start");
+                windowManager.addView(container, lp);
+                android.util.Log.d(TAG, "showNamePrompt addView success");
+            } catch (Throwable addErr) {
+                // 回退：无法添加悬浮窗时，通知主界面弹系统对话框
+                android.util.Log.e(TAG, "showNamePrompt addView failed, fallback to REQUEST_RENAME", addErr);
+                try {
+                    android.content.Intent req = new android.content.Intent("com.xy.autoclick.REQUEST_RENAME");
+                    req.setPackage(getPackageName());
+                    req.putExtra("sessionId", sessionId);
+                    sendBroadcast(req);
+                } catch (Throwable ignored2) {}
+                return;
+            }
+
+            if (etName != null) {
+                etName.setFocusable(true);
+                etName.setFocusableInTouchMode(true);
+                etName.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        android.util.Log.d(TAG, "showNamePrompt request focus and show IME");
+                        etName.requestFocus();
+                        android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                        if (imm != null) imm.showSoftInput(etName, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                    }
+                });
+            }
+
+            View.OnClickListener doDismiss = new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    try {
+                        android.util.Log.d(TAG, "showNamePrompt dismiss clicked");
+                        windowManager.removeView(container);
+                    } catch (Throwable ignored) {}
+                }
+            };
+            btnCancel.setOnClickListener(doDismiss);
+            btnOk.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    try {
+                        String t = (etName == null || etName.getText() == null) ? "" : etName.getText().toString().trim();
+                        android.util.Log.d(TAG, "showNamePrompt save clicked, title='" + t + "'");
+                        if (!t.isEmpty()) {
+                            repository.updateSessionTitle(sessionId, t);
+                            Intent updated = new Intent("com.xy.autoclick.SESSIONS_UPDATED");
+                            updated.setPackage(getPackageName());
+                            sendBroadcast(updated);
+                        }
+                    } catch (Throwable ignored) {}
+                    try { windowManager.removeView(container); } catch (Throwable ignored) {}
+                }
+            });
+        } catch (Throwable ignored) {
+            // 兜底回退：出现异常时广播到 Activity 弹出对话框
+            android.util.Log.e(TAG, "showNamePrompt exception, fallback to REQUEST_RENAME", ignored);
+            try {
+                android.content.Intent req = new android.content.Intent("com.xy.autoclick.REQUEST_RENAME");
+                req.setPackage(getPackageName());
+                req.putExtra("sessionId", sessionId);
+                sendBroadcast(req);
+            } catch (Throwable ignored3) {}
+        }
     }
 
     private void handleStartEdit(long sessionId) {

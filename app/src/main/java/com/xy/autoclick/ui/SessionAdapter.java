@@ -46,6 +46,12 @@ public class SessionAdapter extends RecyclerView.Adapter<SessionAdapter.VH> {
         if (selected != RecyclerView.NO_POSITION) notifyItemChanged(selected);
     }
 
+    /** 供外部（滑动手势）按位置获取项 */
+    public RecordingSession getItemAt(int position) {
+        if (position < 0 || position >= items.size()) return null;
+        return items.get(position);
+    }
+
     @NonNull
     @Override
     public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {

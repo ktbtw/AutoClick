@@ -96,6 +96,36 @@ public class PointRepository {
         sharedPreferences.edit().putString(KEY_SESSIONS, arr.toString()).apply();
     }
 
+    /** 保存会话并返回新建会话的 id */
+    public synchronized long saveSessionReturnId(@NonNull List<PointRecord> points) {
+        List<RecordingSession> sessions = loadSessions();
+        long now = System.currentTimeMillis();
+        sessions.add(new RecordingSession(now, now, "记录" + now, points));
+        JSONArray arr = new JSONArray();
+        try {
+            for (RecordingSession session : sessions) {
+                JSONObject so = new JSONObject();
+                so.put("id", session.id);
+                so.put("createdAt", session.createdAt);
+                if (session.title != null) so.put("title", session.title);
+                so.put("homeOnly", session.homeOnly);
+                JSONArray ps = new JSONArray();
+                for (PointRecord p : session.points) {
+                    JSONObject o = new JSONObject();
+                    o.put("id", p.id);
+                    o.put("x", p.x);
+                    o.put("y", p.y);
+                    o.put("delay", p.delayMs);
+                    ps.put(o);
+                }
+                so.put("points", ps);
+                arr.put(so);
+            }
+        } catch (JSONException ignore) {}
+        sharedPreferences.edit().putString(KEY_SESSIONS, arr.toString()).apply();
+        return now;
+    }
+
     @NonNull
     public synchronized List<RecordingSession> loadSessions() {
         String s = sharedPreferences.getString(KEY_SESSIONS, "");

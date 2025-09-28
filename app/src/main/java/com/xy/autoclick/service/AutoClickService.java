@@ -22,6 +22,7 @@ public class AutoClickService extends AccessibilityService {
     private static final String ACTION_PLAYBACK_STARTED = "com.xy.autoclick.PLAYBACK_STARTED";
     private static final String ACTION_PLAYBACK_FINISHED = "com.xy.autoclick.PLAYBACK_FINISHED";
     private static final String TAG = "AutoClickPlay";
+    private static final String ACTION_TAP_COMPLETED = "com.xy.autoclick.TAP_COMPLETED";
     // 串行回放所需的临时状态
     private java.util.List<PointRecord> playingPoints;
     private int playingIndex = 0;
@@ -89,6 +90,17 @@ public class AutoClickService extends AccessibilityService {
         } catch (Throwable ignored) {}
     }
 
+    private void sendTapCompletedBroadcast(int x, int y) {
+        try {
+            android.util.Log.d(TAG, "sendTapCompleted x=" + x + ", y=" + y);
+            android.content.Intent i = new android.content.Intent(ACTION_TAP_COMPLETED);
+            i.setPackage(getPackageName());
+            i.putExtra("x", x);
+            i.putExtra("y", y);
+            sendBroadcast(i);
+        } catch (Throwable ignored) {}
+    }
+
     private void performSingleTap(int x, int y, long durationMs) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
         // 将记录时的本地坐标转换为屏幕绝对坐标（补偿状态栏高度）
@@ -118,12 +130,14 @@ public class AutoClickService extends AccessibilityService {
             public void onCompleted(GestureDescription gestureDescription) {
                 super.onCompleted(gestureDescription);
                 android.util.Log.d(TAG, "dispatchGesture (immediate) onCompleted");
+                sendTapCompletedBroadcast(adjustedX, adjustedY);
             }
 
             @Override
             public void onCancelled(GestureDescription gestureDescription) {
                 super.onCancelled(gestureDescription);
                 android.util.Log.d(TAG, "dispatchGesture (immediate) onCancelled");
+                sendTapCompletedBroadcast(adjustedX, adjustedY);
             }
         }, null);
     }
@@ -159,6 +173,7 @@ public class AutoClickService extends AccessibilityService {
             public void onCompleted(GestureDescription gestureDescription) {
                 super.onCompleted(gestureDescription);
                 android.util.Log.d(TAG, "dispatchGesture (queued) onCompleted idx=" + playingIndex);
+                sendTapCompletedBroadcast(adjustedX, adjustedY);
                 if (onDone != null) onDone.run();
             }
 
@@ -166,6 +181,7 @@ public class AutoClickService extends AccessibilityService {
             public void onCancelled(GestureDescription gestureDescription) {
                 super.onCancelled(gestureDescription);
                 android.util.Log.d(TAG, "dispatchGesture (queued) onCancelled idx=" + playingIndex);
+                sendTapCompletedBroadcast(adjustedX, adjustedY);
                 if (onDone != null) onDone.run();
             }
         }, null);
