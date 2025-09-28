@@ -94,35 +94,80 @@
             android:valueTo="8"
             android:value="2"/>
     </LinearLayout>
-    <TextView
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="形状"/>
-    <com.google.android.material.chip.ChipGroup
-        android:id="@+id/cg_shape"
-        android:layout_width="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="形状"
+            android:layout_marginEnd="8dp"/>
+        <HorizontalScrollView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fillViewport="false"
+            android:scrollbars="none">
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/cg_shape"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:singleSelection="true"
+                app:singleLine="true">
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/ch_shape_round"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="圆形"/>
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/ch_shape_square"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="方形"/>
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/ch_shape_pill"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="胶囊"/>
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/ch_shape_custom"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="自定义"/>
+            </com.google.android.material.chip.ChipGroup>
+        </HorizontalScrollView>
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        app:singleSelection="true">
-        <com.google.android.material.chip.Chip
-            android:id="@+id/ch_shape_round"
-            style="@style/Widget.Material3.Chip.Filter"
-            android:layout_width="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+        <TextView
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:text="圆形"/>
-        <com.google.android.material.chip.Chip
-            android:id="@+id/ch_shape_square"
-            style="@style/Widget.Material3.Chip.Filter"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="方形"/>
-        <com.google.android.material.chip.Chip
-            android:id="@+id/ch_shape_pill"
-            style="@style/Widget.Material3.Chip.Filter"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="胶囊"/>
-    </com.google.android.material.chip.ChipGroup>
+            android:layout_weight="1"
+            android:text="自定义图标"/>
+        <ImageButton
+            android:id="@+id/btn_icon_list"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:contentDescription="选择或绘制自定义图标"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:scaleType="centerInside"
+            android:adjustViewBounds="true"
+            android:padding="0dp"
+            android:cropToPadding="false"
+            app:srcCompat="@drawable/ic_list_24"/>
+    </LinearLayout>
 
     <TextView
         android:layout_width="match_parent"

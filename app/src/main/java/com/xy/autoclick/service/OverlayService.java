@@ -49,6 +49,7 @@ public class OverlayService extends Service {
     private boolean isGlobalButtonsEditMode = false;
     private java.util.Map<Long, View> sessionIdToGlobalButton = new java.util.HashMap<>();
     private java.util.Map<Long, WindowManager.LayoutParams> sessionIdToLp = new java.util.HashMap<>();
+    private java.util.Map<Long, View> sessionIdToRow = new java.util.HashMap<>();
     private PointRepository repository;
     private FrameLayout touchLayer;
     private android.content.BroadcastReceiver tapAnimReceiver;
@@ -577,6 +578,7 @@ public class OverlayService extends Service {
         LinearLayout container = overlayMenuView.findViewById(R.id.container_session_list);
         if (container != null) {
             container.removeAllViews();
+            sessionIdToRow.clear();
             java.util.List<RecordingSession> sessions = repository.loadSessions();
             android.util.Log.d(TAG, "expandMenu: sessions size=" + (sessions == null ? -1 : sessions.size()));
             LayoutInflater inflater = LayoutInflater.from(this);
@@ -614,6 +616,7 @@ public class OverlayService extends Service {
                 row.addView(tv);
                 row.addView(sw);
                 container.addView(row);
+                sessionIdToRow.put(s.id, row);
             }
             android.util.Log.d(TAG, "expandMenu: container children=" + container.getChildCount());
         }
@@ -683,6 +686,23 @@ public class OverlayService extends Service {
                                 }
                             }
                         }
+                    } else if ("com.xy.autoclick.SESSION_VISIBILITY_UPDATED".equals(act)) {
+                        long sid = intent.getLongExtra("sessionId", -1L);
+                        boolean visible = intent.getBooleanExtra("visible", true);
+                        android.util.Log.d(TAG, "SESSION_VISIBILITY_UPDATED sid=" + sid + ", visible=" + visible + ", menuOpen=" + (overlayMenuView != null));
+                        if (sid > 0 && overlayMenuView != null) {
+                            if (visible) {
+                                if (!sessionIdToRow.containsKey(sid)) {
+                                    java.util.List<RecordingSession> sessions = repository.loadSessions();
+                                    for (RecordingSession s : sessions) {
+                                        if (s.id == sid) { addSessionRowToMenu(s); break; }
+                                    }
+                                }
+                            } else {
+                                removeSessionRowFromMenu(sid);
+                                removeGlobalButtonForSession(sid);
+                            }
+                        }
                     }
                 }
             };
@@ -691,6 +711,7 @@ public class OverlayService extends Service {
             f.addAction("com.xy.autoclick.PLAYBACK_FINISHED");
             f.addAction("com.xy.autoclick.SESSION_STYLE_UPDATED");
             f.addAction("com.xy.autoclick.SESSIONS_UPDATED");
+            f.addAction("com.xy.autoclick.SESSION_VISIBILITY_UPDATED");
             registerReceiver(playbackStateReceiver, f, android.content.Context.RECEIVER_NOT_EXPORTED);
         }
     }
@@ -747,6 +768,74 @@ public class OverlayService extends Service {
                         if (sw.isChecked() && tag instanceof RecordingSession) {
                             RecordingSession s = (RecordingSession) tag;
                             showGlobalButtonForSession(s);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void addSessionRowToMenu(RecordingSession s) {
+        if (overlayMenuView == null) return;
+        LinearLayout container = overlayMenuView.findViewById(R.id.container_session_list);
+        if (container == null) return;
+        // 避免重复
+        if (sessionIdToRow.containsKey(s.id)) return;
+        boolean visible = true;
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("session_style", MODE_PRIVATE);
+            visible = sp.getBoolean(String.valueOf(s.id) + "_visible", true);
+        } catch (Throwable ignored) {}
+        if (!visible) return;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        android.widget.TextView tv = new android.widget.TextView(this);
+        String title = (s.title == null || s.title.trim().isEmpty()) ? ("记录 " + (s.points == null ? 0 : s.points.size()) + " 个点位") : s.title.trim();
+        tv.setText(title);
+        tv.setPadding(dp(4), dp(6), dp(8), dp(6));
+        LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tv.setLayoutParams(tvLp);
+        android.widget.Switch sw = new android.widget.Switch(this);
+        sw.setChecked(sessionIdToGlobalButton.containsKey(s.id));
+        sw.setTag(s);
+        sw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                if (isChecked) {
+                    showGlobalButtonForSession(s);
+                } else {
+                    removeGlobalButtonForSession(s.id);
+                }
+            }
+        });
+        row.addView(tv);
+        row.addView(sw);
+        container.addView(row);
+        sessionIdToRow.put(s.id, row);
+    }
+
+    private void removeSessionRowFromMenu(long sessionId) {
+        if (overlayMenuView == null) return;
+        LinearLayout container = overlayMenuView.findViewById(R.id.container_session_list);
+        if (container == null) return;
+        View row = sessionIdToRow.remove(sessionId);
+        if (row != null) {
+            container.removeView(row);
+            return;
+        }
+        // 兜底：遍历查找
+        for (int i = 0; i < container.getChildCount(); i++) {
+            View child = container.getChildAt(i);
+            if (child instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) child;
+                for (int j = 0; j < vg.getChildCount(); j++) {
+                    View inner = vg.getChildAt(j);
+                    if (inner instanceof android.widget.Switch) {
+                        Object tag = inner.getTag();
+                        if (tag instanceof RecordingSession && ((RecordingSession) tag).id == sessionId) {
+                            container.removeView(child);
+                            return;
                         }
                     }
                 }
@@ -878,6 +967,7 @@ public class OverlayService extends Service {
             float textSp = sp.getFloat(key + "_textsp", 14f);
             String textColor = sp.getString(key + "_textcolor", "#102A56");
             float strokeW = sp.getFloat(key + "_strokew", 2f);
+            String customIcon = sp.getString(key + "_custom_icon", "");
             // 找到按钮文本视图
             android.widget.TextView btn = null;
             for (int i = 0; i < container.getChildCount(); i++) {
@@ -904,7 +994,11 @@ public class OverlayService extends Service {
                 android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
                 int fillColor = android.graphics.Color.TRANSPARENT;
                 bg.setColor(fillColor);
-                int strokePx = (int) (strokeW * getResources().getDisplayMetrics().density + 0.5f);
+            int strokePx = (int) (strokeW * getResources().getDisplayMetrics().density + 0.5f);
+            if (shape == 3) {
+                // 自定义形状：去掉外边框
+                strokePx = 0;
+            }
                 // 透明度同时作用于描边
                 int alpha255 = (int) Math.round(255 * Math.max(0f, Math.min(1f, alpha)));
                 int strokeColorWithAlpha = (strokeColor & 0x00FFFFFF) | (alpha255 << 24);
@@ -922,6 +1016,35 @@ public class OverlayService extends Service {
                     blp.gravity = Gravity.CENTER;
                     btn.setLayoutParams(blp);
                     btn.setPadding(padH, padV, padH, padV);
+                    // 自定义图标（圆形）
+                    if (shape == 3 && customIcon != null && !customIcon.isEmpty()) {
+                        try {
+                            android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(customIcon);
+                            bmp = cropTransparentSafe(bmp, dp(2));
+                            if (bmp != null) {
+                                int max = baseSquare - padV * 2;
+                                int target = Math.min(max, (int) (baseSquare * 1.0f));
+                                int bw = bmp.getWidth();
+                                int bh = bmp.getHeight();
+                                if (bw > 0 && bh > 0) {
+                                    float scale = Math.min((float) target / bw, (float) target / bh); // 允许放大到 90% 尺寸
+                                    int dw = Math.max(1, Math.round(bw * scale));
+                                    int dh = Math.max(1, Math.round(bh * scale));
+                                    android.graphics.Bitmap scaled = (bw == dw && bh == dh) ? bmp : android.graphics.Bitmap.createScaledBitmap(bmp, dw, dh, true);
+                                    android.graphics.drawable.BitmapDrawable d = new android.graphics.drawable.BitmapDrawable(getResources(), scaled);
+                                    d.setBounds(0, 0, dw, dh);
+                                    btn.setCompoundDrawables(null, d, null, null);
+                                    btn.setText("");
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    } else {
+                        // 恢复默认文字
+                        if (btn.getText() == null || btn.getText().length() == 0) {
+                            btn.setText("记录" + sessionId);
+                        }
+                        btn.setCompoundDrawables(null, null, null, null);
+                    }
                     if (wlp != null) {
                         wlp.width = baseSquare;
                         wlp.height = baseSquare;
@@ -936,6 +1059,31 @@ public class OverlayService extends Service {
                     blp.gravity = Gravity.CENTER;
                     btn.setLayoutParams(blp);
                     btn.setPadding(padH, padV, padH, padV);
+                    // 自定义图标（方形）
+                    if (shape == 3 && customIcon != null && !customIcon.isEmpty()) {
+                        try {
+                            android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(customIcon);
+                            bmp = cropTransparentSafe(bmp, dp(2));
+                            if (bmp != null) {
+                                int max = baseSquare - padV * 2;
+                                int target = Math.min(max, (int) (baseSquare * 1.0f));
+                                int bw = bmp.getWidth();
+                                int bh = bmp.getHeight();
+                                if (bw > 0 && bh > 0) {
+                                    float scale = Math.min((float) target / bw, (float) target / bh);
+                                    int dw = Math.max(1, Math.round(bw * scale));
+                                    int dh = Math.max(1, Math.round(bh * scale));
+                                    android.graphics.Bitmap scaled = (bw == dw && bh == dh) ? bmp : android.graphics.Bitmap.createScaledBitmap(bmp, dw, dh, true);
+                                    android.graphics.drawable.BitmapDrawable d = new android.graphics.drawable.BitmapDrawable(getResources(), scaled);
+                                    d.setBounds(0, 0, dw, dh);
+                                    btn.setCompoundDrawables(null, d, null, null);
+                                    btn.setText("");
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    } else {
+                        btn.setCompoundDrawables(null, null, null, null);
+                    }
                     if (wlp != null) {
                         wlp.width = baseSquare;
                         wlp.height = baseSquare;
@@ -951,6 +1099,34 @@ public class OverlayService extends Service {
                     blp.gravity = Gravity.CENTER;
                     btn.setLayoutParams(blp);
                     btn.setPadding(padH * 2, padV, padH * 2, padV);
+                    // 自定义图标（胶囊）：使用复合图标置于文字左侧，并限制最大高度避免横向占满
+                    if (shape == 3 && customIcon != null && !customIcon.isEmpty()) {
+                        try {
+                            android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(customIcon);
+                            bmp = cropTransparentSafe(bmp, dp(2));
+                            if (bmp != null) {
+                                int maxH = basePillHeight - padV * 2;
+                                int targetH = Math.min(maxH, (int) (basePillHeight * 1.0f));
+                                int bw = bmp.getWidth();
+                                int bh = bmp.getHeight();
+                                if (bw > 0 && bh > 0) {
+                                    float scale = (float) targetH / (float) bh; // 允许放大到 90% 高度
+                                    int dw = Math.max(1, Math.round(bw * scale));
+                                    int dh = Math.max(1, Math.round(bh * scale));
+                                    android.graphics.Bitmap scaled = (bw == dw && bh == dh) ? bmp : android.graphics.Bitmap.createScaledBitmap(bmp, dw, dh, true);
+                                    android.graphics.drawable.BitmapDrawable d = new android.graphics.drawable.BitmapDrawable(getResources(), scaled);
+                                    d.setBounds(0, 0, dw, dh);
+                                    btn.setCompoundDrawables(d, null, null, null);
+                                    btn.setCompoundDrawablePadding(dp(6));
+                                    // 自定义图标时隐藏标题文字
+                                    btn.setText("");
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    } else {
+                        // 非自定义形状，清除复合图标
+                        btn.setCompoundDrawables(null, null, null, null);
+                    }
                     if (wlp != null) {
                         wlp.width = WindowManager.LayoutParams.WRAP_CONTENT;
                         wlp.height = basePillHeight;
@@ -960,6 +1136,40 @@ public class OverlayService extends Service {
                 }
             }
         } catch (Throwable ignored) {}
+    }
+
+    private android.graphics.Bitmap cropTransparentSafe(android.graphics.Bitmap src, int paddingPx) {
+        try {
+            if (src == null) return null;
+            final int w = src.getWidth();
+            final int h = src.getHeight();
+            if (w <= 0 || h <= 0) return src;
+            int[] pixels = new int[w * h];
+            src.getPixels(pixels, 0, w, 0, 0, w, h);
+            int top = h, left = w, right = -1, bottom = -1;
+            for (int y = 0; y < h; y++) {
+                int row = y * w;
+                for (int x = 0; x < w; x++) {
+                    int a = (pixels[row + x] >>> 24) & 0xFF;
+                    if (a > 5) {
+                        if (x < left) left = x;
+                        if (x > right) right = x;
+                        if (y < top) top = y;
+                        if (y > bottom) bottom = y;
+                    }
+                }
+            }
+            if (right < left || bottom < top) return src;
+            left = Math.max(0, left - paddingPx);
+            top = Math.max(0, top - paddingPx);
+            right = Math.min(w - 1, right + paddingPx);
+            bottom = Math.min(h - 1, bottom + paddingPx);
+            int cw = Math.max(1, right - left + 1);
+            int ch = Math.max(1, bottom - top + 1);
+            return android.graphics.Bitmap.createBitmap(src, left, top, cw, ch);
+        } catch (Throwable t) {
+            return src;
+        }
     }
 
     private void updateGlobalButtonsEnabled(boolean enabled) {

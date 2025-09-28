@@ -54,6 +54,7 @@ public class MainActivity extends AppCompatActivity {
     private boolean isModalDialogVisible = false;
     private boolean isInlineEditingDelay = false;
     private boolean pendingRefreshAfterEdit = false;
+    
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -313,6 +314,13 @@ public class MainActivity extends AppCompatActivity {
 
     private void showSessionStyleDialog(final com.xy.autoclick.model.RecordingSession s) {
         View v = getLayoutInflater().inflate(R.layout.dialog_session_style, null, false);
+        // 将设置视图放入可滚动容器，避免内容显示不全
+        final androidx.core.widget.NestedScrollView scroll = new androidx.core.widget.NestedScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(v, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
         final android.widget.TextView tvTitle = v.findViewById(R.id.tv_title);
         final com.google.android.material.slider.Slider slAlpha = v.findViewById(R.id.sl_alpha);
         final com.google.android.material.slider.Slider slSize = v.findViewById(R.id.sl_size);
@@ -322,6 +330,7 @@ public class MainActivity extends AppCompatActivity {
         final com.google.android.material.textfield.TextInputEditText etTextColor = v.findViewById(R.id.et_text_color);
         final com.google.android.material.slider.Slider slStrokeWidth = v.findViewById(R.id.sl_stroke_width);
         final com.google.android.material.materialswitch.MaterialSwitch swVisible = v.findViewById(R.id.sw_visible);
+        final android.widget.ImageButton btnIconList = v.findViewById(R.id.btn_icon_list);
 
         final android.content.SharedPreferences sp = getSharedPreferences("session_style", MODE_PRIVATE);
         String key = String.valueOf(s.id);
@@ -345,9 +354,69 @@ public class MainActivity extends AppCompatActivity {
         if (etTextColor != null) etTextColor.setText(textColor);
         if (slStrokeWidth != null) slStrokeWidth.setValue(strokeWidth);
         if (swVisible != null) swVisible.setChecked(visible);
+        // 预览自定义图标
+        try {
+            String iconPath = sp.getString(key + "_custom_icon", "");
+            if (btnIconList != null && iconPath != null && !iconPath.isEmpty()) {
+                android.graphics.Bitmap bmp = com.xy.autoclick.data.IconStore.loadBitmap(iconPath);
+                if (bmp != null) btnIconList.setImageBitmap(bmp);
+            }
+        } catch (Throwable ignored) {}
+
+        // 自定义图标行显示控制：仅自定义形状时可见
+        final android.view.View customIconRow = (btnIconList == null) ? null : (android.view.View) btnIconList.getParent();
+        if (customIconRow != null) {
+            customIconRow.setVisibility(shape == 3 ? android.view.View.VISIBLE : android.view.View.GONE);
+        }
+
+        if (cgShape != null) {
+            cgShape.setOnCheckedStateChangeListener(new com.google.android.material.chip.ChipGroup.OnCheckedStateChangeListener() {
+                @Override
+                public void onCheckedChanged(com.google.android.material.chip.ChipGroup group, java.util.List<Integer> checkedIds) {
+                    int checkedId = group.getCheckedChipId();
+                    boolean isCustom = (checkedId == R.id.ch_shape_custom);
+                    if (customIconRow != null) customIconRow.setVisibility(isCustom ? android.view.View.VISIBLE : android.view.View.GONE);
+                }
+            });
+        }
+
+        if (btnIconList != null) {
+            btnIconList.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showIconPickerDialog(s.id, btnIconList);
+                }
+            });
+            // 若已有自定义图标，切换为纯预览（centerInside）
+            try {
+                String iconPath = sp.getString(key + "_custom_icon", "");
+                if (iconPath != null && !iconPath.isEmpty()) {
+                    if (btnIconList.getScaleType() != android.widget.ImageView.ScaleType.CENTER_INSIDE) {
+                        btnIconList.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        if (swVisible != null) {
+            swVisible.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                    // 即时保存可见性并广播给悬浮菜单同步更新
+                    try {
+                        sp.edit().putBoolean(key + "_visible", isChecked).apply();
+                        android.content.Intent i = new android.content.Intent("com.xy.autoclick.SESSION_VISIBILITY_UPDATED");
+                        i.setPackage(getPackageName());
+                        i.putExtra("sessionId", s.id);
+                        i.putExtra("visible", isChecked);
+                        sendBroadcast(i);
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
 
         new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setView(v)
+                .setView(scroll)
                 .setBackground(androidx.core.content.ContextCompat.getDrawable(this, R.drawable.bg_dialog_surface))
                 .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface dialog, int which) {
@@ -382,6 +451,127 @@ public class MainActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    private void showDrawDialog(final long sessionId, final android.widget.ImageButton previewTarget) {
+        final int size = (int) (getResources().getDisplayMetrics().density * 280 + 0.5f);
+        final android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        final android.view.View divider = new android.view.View(this);
+        divider.setBackgroundColor(0x1F000000);
+        final com.xy.autoclick.ui.SimpleDrawingView dv = new com.xy.autoclick.ui.SimpleDrawingView(this);
+        root.addView(dv, new android.widget.FrameLayout.LayoutParams(size, size, android.view.Gravity.CENTER));
+        root.addView(divider, new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 1, android.view.Gravity.BOTTOM));
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("绘制自定义图标")
+                .setView(root)
+                .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface dialog, int which) {
+                        android.graphics.Bitmap bmp = dv.exportBitmap();
+                        bmp = com.xy.autoclick.data.IconStore.cropTransparent(bmp, (int) (getResources().getDisplayMetrics().density * 2 + 0.5f));
+                        String path = com.xy.autoclick.data.IconStore.saveBitmap(MainActivity.this, bmp);
+                        if (path != null && !path.isEmpty()) {
+                            android.content.SharedPreferences sp = getSharedPreferences("session_style", MODE_PRIVATE);
+                            String key = String.valueOf(sessionId);
+                            sp.edit().putString(key + "_custom_icon", path).apply();
+                            if (previewTarget != null) {
+                                android.graphics.Bitmap b = com.xy.autoclick.data.IconStore.loadBitmap(path);
+                                if (b != null) previewTarget.setImageBitmap(b);
+                            }
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showIconPickerDialog(final long sessionId, final android.widget.ImageButton previewTarget) {
+        final java.util.List<java.io.File> icons = com.xy.autoclick.data.IconStore.listIcons(this);
+        android.widget.GridView gv = new android.widget.GridView(this);
+        gv.setNumColumns(4);
+        int pad = (int) (getResources().getDisplayMetrics().density * 8 + 0.5f);
+        gv.setPadding(pad, pad, pad, pad);
+        gv.setHorizontalSpacing(pad);
+        gv.setVerticalSpacing(pad);
+        gv.setAdapter(new android.widget.BaseAdapter() {
+            @Override public int getCount() { return icons.size(); }
+            @Override public Object getItem(int position) { return icons.get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public android.view.View getView(int position, android.view.View convertView, android.view.ViewGroup parent) {
+                android.widget.FrameLayout tile;
+                android.widget.ImageView iv;
+                if (convertView instanceof android.widget.FrameLayout) {
+                    tile = (android.widget.FrameLayout) convertView;
+                    iv = (android.widget.ImageView) tile.getChildAt(0);
+                } else {
+                    tile = new android.widget.FrameLayout(parent.getContext());
+                    tile.setForeground(null);
+                    tile.setBackgroundColor(android.graphics.Color.WHITE);
+                    int stroke = (int) (parent.getResources().getDisplayMetrics().density * 1 + 0.5f);
+                    tile.setPadding(stroke, stroke, stroke, stroke);
+                    // 外边框
+                    android.graphics.drawable.GradientDrawable border = new android.graphics.drawable.GradientDrawable();
+                    border.setColor(android.graphics.Color.WHITE);
+                    border.setStroke(stroke, android.graphics.Color.parseColor("#DDDDDD"));
+                    tile.setBackground(border);
+                    iv = new android.widget.ImageView(parent.getContext());
+                    iv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                    tile.addView(iv, new android.widget.FrameLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                    ));
+                }
+                int size = (int) (parent.getResources().getDisplayMetrics().density * 72 + 0.5f);
+                tile.setLayoutParams(new android.widget.AbsListView.LayoutParams(size, size));
+                java.io.File f = icons.get(position);
+                android.graphics.Bitmap bmp = com.xy.autoclick.data.IconStore.loadBitmap(f.getAbsolutePath());
+                iv.setImageBitmap(bmp);
+                return tile;
+            }
+        });
+        com.google.android.material.dialog.MaterialAlertDialogBuilder b = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("选择自定义图标")
+                .setView(gv)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("创建", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface dialog, int which) {
+                        showDrawDialog(sessionId, previewTarget);
+                    }
+                });
+        final androidx.appcompat.app.AlertDialog dlg = b.create();
+        gv.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(android.widget.AdapterView<?> parent, android.view.View view, int position, long id) {
+                java.io.File f = icons.get(position);
+                android.content.SharedPreferences sp = getSharedPreferences("session_style", MODE_PRIVATE);
+                String key = String.valueOf(sessionId);
+                sp.edit().putString(key + "_custom_icon", f.getAbsolutePath()).apply();
+                if (previewTarget != null) {
+                    android.graphics.Bitmap b = com.xy.autoclick.data.IconStore.loadBitmap(f.getAbsolutePath());
+                    if (b != null) previewTarget.setImageBitmap(b);
+                }
+                dlg.dismiss();
+            }
+        });
+        gv.setOnItemLongClickListener(new android.widget.AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(android.widget.AdapterView<?> parent, android.view.View view, int position, long id) {
+                java.io.File f = icons.get(position);
+                new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
+                        .setMessage("删除该自定义图标？")
+                        .setPositiveButton("删除", new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface dialog, int which) {
+                                // 删除文件
+                                try { f.delete(); } catch (Throwable ignored) {}
+                                // 刷新列表
+                                icons.remove(position);
+                                ((android.widget.BaseAdapter) gv.getAdapter()).notifyDataSetChanged();
+                            }
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+                return true;
+            }
+        });
+        dlg.show();
     }
 
     @Override
